@@ -1,8 +1,8 @@
-"""Admin CLI.
+"""Admin CLI for key management, offline benchmarks, and architecture help.
 
-Currently exposes ``conduit keys create`` to mint the first gateway key. The
-plaintext is printed to stdout exactly once (like generating any secret); it is
-never persisted or logged.
+``conduit keys create`` prints a new plaintext key exactly once; it is never
+persisted or logged. ``bench`` defaults to mocked providers, while
+``architecture`` is dependency-free and performs no external work.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 import httpx
 
+from conduit.architecture import format_request_lifecycle
 from conduit.config import Settings
 from conduit.domain.schemas import ChatCompletionRequest, Message
 from conduit.infra.db.engine import create_db_engine
@@ -96,6 +97,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     bench.add_argument("--model", action="append", help="Limit to specific model id(s).")
     bench.add_argument("--live", action="store_true", help="Drive real backends (default: mocked).")
 
+    subcommands.add_parser(
+        "architecture", help="Print the request lifecycle without starting dependencies."
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "keys" and args.keys_command == "create":
@@ -103,6 +108,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "bench":
         return asyncio.run(_run_bench(args.requests, args.concurrency, args.model, args.live))
+
+    if args.command == "architecture":
+        print(format_request_lifecycle())
+        return 0
 
     parser.error("unknown command")  # pragma: no cover - argparse handles this
     return 2

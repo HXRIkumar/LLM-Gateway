@@ -4,6 +4,11 @@
 
 **The open-source AI Gateway.** One OpenAI-compatible API in front of every model provider — with routing, reliability, cost control, governance, and observability built in.
 
+> **Engineering walkthrough:** this version adds a
+> dependency-free `conduit architecture` command, unit coverage, and a concise
+> [`docs/INTERVIEW_GUIDE.md`](docs/INTERVIEW_GUIDE.md) for understanding the gateway's
+> request lifecycle and failure boundaries.
+
 *NGINX / Kong / Envoy — but for LLM traffic.*
 
 `OpenAI-compatible` · `async` · `multi-provider` · `self-hostable`

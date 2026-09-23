@@ -300,9 +300,9 @@ raw one-off invocation.
   policies in `domain/optimize/`, state via infra adapters. ADR-0008 records the
   design. `make check` green (220 tests), compat gate intact.
   - **Caveat (Phase 4 Task 5, still open):** the live `make up-observability`
-    bring-up was not executed in this sandbox — Docker Desktop file-sharing
-    excludes the repo path (`/Users/hari/Downloads`), so bind-mounting `./deploy/*`
-    config volumes fails. Configs were validated with `promtool check config` ✓,
+    bring-up was not executed in the original sandbox — Docker Desktop file-sharing
+    excluded that checkout path, so bind-mounting `./deploy/*` config volumes failed.
+    Configs were validated with `promtool check config` ✓,
     collector `validate` ✓, YAML parse, and `docker compose config`; Grafana panel
     queries verified against the emitted series. To fully verify: enable file
     sharing for the repo path (or move the repo) and run `make up-observability`.

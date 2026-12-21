@@ -73,6 +73,7 @@ type chatRequest struct {
 	wantUsage bool // the client asked for the usage chunk itself
 	maxOutput int
 	size      int
+	tools     []toolSpec
 }
 
 func parseChat(body []byte) (*chatRequest, error) {
@@ -81,10 +82,11 @@ func parseChat(body []byte) (*chatRequest, error) {
 		return nil, errors.New("the body is not a JSON object")
 	}
 	var known struct {
-		Model               string `json:"model"`
-		Stream              bool   `json:"stream"`
-		MaxTokens           int    `json:"max_tokens"`
-		MaxCompletionTokens int    `json:"max_completion_tokens"`
+		Model               string     `json:"model"`
+		Stream              bool       `json:"stream"`
+		MaxTokens           int        `json:"max_tokens"`
+		MaxCompletionTokens int        `json:"max_completion_tokens"`
+		Tools               []toolSpec `json:"tools"`
 		StreamOptions       struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
@@ -93,6 +95,7 @@ func parseChat(body []byte) (*chatRequest, error) {
 		return nil, fmt.Errorf("invalid request: %w", err)
 	}
 	r.model, r.stream, r.wantUsage = known.Model, known.Stream, known.StreamOptions.IncludeUsage
+	r.tools = known.Tools
 	if n := max(known.MaxTokens, known.MaxCompletionTokens); n > 0 {
 		r.maxOutput = n
 	}
@@ -105,20 +108,29 @@ func (r *chatRequest) bodyFor(t Target) []byte {
 		out[k] = v
 	}
 	out["model"], _ = json.Marshal(t.Model)
-	if r.stream { // without this a stream carries no token counts, and the budget would not see it
+	if t.Check { // an answer has to be complete before it can be checked
+		delete(out, "stream")
+		delete(out, "stream_options")
+	} else if r.stream { // without this a stream carries no token counts, and the budget would not see it
 		out["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 	}
 	body, _ := json.Marshal(out)
 	return body
 }
 
-// worstCase is the most this request could cost on any of its targets. A token is at least one byte.
+// worstCase is the most this request could cost: every checked answer rejected, then the dearest of
+// the other targets. A token is at least one byte.
 func (r *chatRequest) worstCase(targets []Target) float64 {
-	var most float64
+	var checked, most float64
 	for _, t := range targets {
-		most = max(most, t.cost(usage{PromptTokens: r.size, CompletionTokens: r.maxOutput}))
+		cost := t.cost(usage{PromptTokens: r.size, CompletionTokens: r.maxOutput})
+		if t.Check {
+			checked += cost
+		} else {
+			most = max(most, cost)
+		}
 	}
-	return most
+	return checked + most
 }
 
 func (g *Gateway) authenticate(r *http.Request) *Account {
@@ -180,7 +192,8 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	var spent float64
 	defer func() { account.Settle(reserved, spent) }()
 
-	target, resp, err := g.dispatch(r.Context(), req, model.Targets)
+	target, resp, rejected, err := g.dispatch(r.Context(), req, model.Targets)
+	spent = rejected.usd
 	if err != nil {
 		if r.Context().Err() != nil {
 			return // the client has gone
@@ -194,6 +207,9 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.Header().Set("X-Conduit-Upstream", target.Upstream)
+	if rejected.reason != "" {
+		w.Header().Set("X-Conduit-Escalated", rejected.reason)
+	}
 	w.WriteHeader(resp.StatusCode)
 	var used usage
 	if req.stream && resp.StatusCode == http.StatusOK {
@@ -201,24 +217,26 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		used, err = copyBody(w, resp.Body)
 	}
-	spent = target.cost(used)
+	spent += target.cost(used)
 	if err != nil && used == (usage{}) {
 		// Cut off before the upstream reported usage. Something was generated, so charge the reservation.
 		spent = reserved
 	}
 	slog.Info("chat", "tenant", account.Name, "model", req.model, "upstream", target.Upstream, "status", resp.StatusCode, "stream", req.stream,
-		"input_tokens", used.PromptTokens, "output_tokens", used.CompletionTokens, "usd", spent, "ms", time.Since(start).Milliseconds())
+		"input_tokens", used.PromptTokens, "output_tokens", used.CompletionTokens, "usd", spent, "escalated", rejected.reason, "ms", time.Since(start).Milliseconds())
 }
 
 // dispatch tries each target in order. It returns as soon as one starts to answer; from then on the
 // answer belongs to the client and there is no second try, because half an answer cannot be taken back.
-func (g *Gateway) dispatch(ctx context.Context, req *chatRequest, targets []Target) (Target, *http.Response, error) {
+func (g *Gateway) dispatch(ctx context.Context, req *chatRequest, targets []Target) (Target, *http.Response, rejection, error) {
 	var errs []error
+	var rejected rejection
+next:
 	for _, t := range targets {
 		breaker := g.breakers[t.Upstream]
 		for attempt := range attemptsPerRoute {
 			if attempt > 0 && !sleep(ctx, time.Duration(50+rand.IntN(100))*time.Millisecond) {
-				return t, nil, ctx.Err()
+				return t, nil, rejected, ctx.Err()
 			}
 			if !breaker.Allow() {
 				errs = append(errs, fmt.Errorf("%s: circuit open", t.Upstream))
@@ -230,11 +248,19 @@ func (g *Gateway) dispatch(ctx context.Context, req *chatRequest, targets []Targ
 				if resp != nil {
 					resp.Body.Close()
 				}
-				return t, nil, ctx.Err()
+				return t, nil, rejected, ctx.Err()
 			}
 			if err == nil && !retryable(resp.StatusCode) {
 				breaker.Success()
-				return t, resp, nil
+				if t.Check && resp.StatusCode == http.StatusOK {
+					reason, usd := check(resp, req, t)
+					if reason != "" { // the server is fine, its answer is not: asking again would likely repeat it
+						rejected = rejection{reason, rejected.usd + usd}
+						errs = append(errs, fmt.Errorf("%s: %s", t.Upstream, reason))
+						continue next
+					}
+				}
+				return t, resp, rejected, nil
 			}
 			breaker.Failure()
 			if err == nil {
@@ -244,7 +270,34 @@ func (g *Gateway) dispatch(ctx context.Context, req *chatRequest, targets []Targ
 			errs = append(errs, fmt.Errorf("%s: %w", t.Upstream, err))
 		}
 	}
-	return Target{}, nil, errors.Join(errs...)
+	return Target{}, nil, rejected, errors.Join(errs...)
+}
+
+// rejection records answers that were paid for and not used.
+type rejection struct {
+	reason string
+	usd    float64
+}
+
+// check reads the whole answer. If it is usable, resp is left ready to be copied to the client.
+func check(resp *http.Response, req *chatRequest, t Target) (reason string, usd float64) {
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var answer completion
+	if err != nil || json.Unmarshal(raw, &answer) != nil {
+		return "unreadable answer", 0
+	}
+	if reason := problem(answer, req.tools); reason != "" {
+		return reason, t.cost(answer.Usage)
+	}
+	if req.stream {
+		if raw, err = asStream(raw, true); err != nil { // copyStream removes the usage chunk if it was not asked for
+			return "unreadable answer", t.cost(answer.Usage)
+		}
+		resp.Header.Set("Content-Type", "text/event-stream")
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	return "", 0
 }
 
 func (g *Gateway) send(ctx context.Context, req *chatRequest, t Target) (*http.Response, error) {

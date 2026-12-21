@@ -37,6 +37,9 @@ type Target struct {
 	InputPrice  float64 `yaml:"input_price"`
 	CachedPrice float64 `yaml:"cached_price"`
 	OutputPrice float64 `yaml:"output_price"`
+	// Check holds this target's answer until code has verified it, and moves on to the next target if
+	// it is broken. It is meant for a small model in front of a large one.
+	Check bool `yaml:"check"`
 }
 
 type Tenant struct {

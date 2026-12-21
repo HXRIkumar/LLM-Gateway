@@ -61,7 +61,7 @@ func TestSeveralGatewaysShareOneBudget(t *testing.T) {
 	var one *Gateway
 	for range 3 {
 		g, _ := newGateway(t, Tenant{BudgetUSD: 0.01}, upstream)
-		one = NewGateway(g.cfg, store)
+		one = NewGateway(g.cfg, store, nil)
 		s := httptest.NewServer(one.Handler())
 		t.Cleanup(s.Close)
 		gateways = append(gateways, s)
@@ -85,7 +85,7 @@ func TestMoneyThatCannotBeCountedIsNotSpent(t *testing.T) {
 	server, store := redisStore(t)
 	var calls atomic.Int32
 	g, _ := newGateway(t, Tenant{BudgetUSD: 1, RequestsPerMinute: 10}, func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); answer(w, 1, 1) })
-	s := httptest.NewServer(NewGateway(g.cfg, store).Handler())
+	s := httptest.NewServer(NewGateway(g.cfg, store, nil).Handler())
 	defer s.Close()
 	server.Close()
 	if resp, _ := post(t, s, testKey, `{"model":"m"}`); resp.StatusCode != 503 || calls.Load() != 0 {

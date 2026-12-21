@@ -34,10 +34,11 @@ type Gateway struct {
 	accounts map[string]*Account // by key hash
 	breakers map[string]*Breaker // by upstream
 	clients  map[string]*http.Client
+	events   *Events
 }
 
-func NewGateway(cfg *Config, store Store) *Gateway {
-	g := &Gateway{cfg: cfg, accounts: map[string]*Account{}, breakers: map[string]*Breaker{}, clients: map[string]*http.Client{}}
+func NewGateway(cfg *Config, store Store, events *Events) *Gateway {
+	g := &Gateway{cfg: cfg, events: events, accounts: map[string]*Account{}, breakers: map[string]*Breaker{}, clients: map[string]*http.Client{}}
 	for _, t := range cfg.Tenants {
 		g.accounts[t.KeySHA256] = &Account{Tenant: t, store: store}
 	}
@@ -215,10 +216,15 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	var spent float64
 	// The client may be gone by then, and the money still has to be settled.
-	defer func() { account.Settle(context.WithoutCancel(ctx), reserved, spent) }()
+	event := Event{At: start.UTC(), Trace: span.SpanContext().TraceID().String(), Tenant: account.Name, Model: req.model, Upstream: "none", Status: http.StatusBadGateway}
+	defer func() {
+		account.Settle(context.WithoutCancel(ctx), reserved, spent)
+		event.USD, event.MS = decimal(nanos(spent)), time.Since(start).Milliseconds()
+		g.events.Publish(event)
+	}()
 
 	target, resp, rejected, err := g.dispatch(ctx, req, model.Targets)
-	spent = rejected.usd
+	spent, event.Escalated = rejected.usd, rejected.reason
 	if err != nil {
 		if r.Context().Err() != nil {
 			return // the client has gone
@@ -250,6 +256,8 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		// Cut off before the upstream reported usage. Something was generated, so charge the reservation.
 		spent = reserved
 	}
+	event.Upstream, event.Status = target.Upstream, resp.StatusCode
+	event.InputTokens, event.CachedTokens, event.OutputTokens = used.PromptTokens, used.Details.CachedTokens, used.CompletionTokens
 	record(account.Name, req.model, target, resp.StatusCode, used, spent)
 	span.SetAttributes(attribute.String("conduit.upstream", target.Upstream), attribute.String("conduit.escalated", rejected.reason),
 		attribute.Int("gen_ai.usage.input_tokens", used.PromptTokens), attribute.Int("gen_ai.usage.output_tokens", used.CompletionTokens),

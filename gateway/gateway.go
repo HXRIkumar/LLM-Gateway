@@ -119,20 +119,33 @@ func parseChat(body []byte) (*chatRequest, error) {
 	return r, nil
 }
 
-func (r *chatRequest) bodyFor(t Target) []byte {
+func (r *chatRequest) bodyFor(t Target, api string) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(r.fields)+1)
 	for k, v := range r.fields {
 		out[k] = v
 	}
 	out["model"], _ = json.Marshal(t.Model)
+	for k, v := range t.Params {
+		value, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = value
+	}
+	if api == apiResponses {
+		translated, err := toResponses(out)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(translated)
+	}
 	if t.Check { // an answer has to be complete before it can be checked
 		delete(out, "stream")
 		delete(out, "stream_options")
 	} else if r.stream { // without this a stream carries no token counts, and the budget would not see it
 		out["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 	}
-	body, _ := json.Marshal(out)
-	return body
+	return json.Marshal(out)
 }
 
 // worstCase is the most this request could cost: every checked answer rejected, then the dearest of
@@ -240,6 +253,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		span.SetStatus(codes.Error, "no upstream answered")
 		requests.WithLabelValues(account.Name, req.model, "none", "502").Inc()
 		slog.Warn("no upstream answered", "model", req.model, "error", err)
+		if bad := new(unsupported); errors.As(err, &bad) {
+			event.Status = http.StatusBadRequest
+			writeError(w, http.StatusBadRequest, "unsupported_parameter", bad.Error())
+			return
+		}
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusBadGateway, "upstream_unavailable", "No upstream could answer this request.")
 		return
@@ -300,8 +318,8 @@ next:
 			}
 			if err == nil && !retryable(resp.StatusCode) {
 				breaker.Success()
-				if t.Check && resp.StatusCode == http.StatusOK {
-					reason, usd := check(resp, req, t)
+				if api := g.cfg.Upstreams[t.Upstream].API; (t.Check || api == apiResponses) && resp.StatusCode == http.StatusOK {
+					reason, usd := check(resp, req, t, api)
 					if reason != "" { // the server is fine, its answer is not: asking again would likely repeat it
 						rejected = rejection{reason, rejected.usd + usd}
 						errs = append(errs, fmt.Errorf("%s: %s", t.Upstream, reason))
@@ -309,6 +327,11 @@ next:
 					}
 				}
 				return t, resp, rejected, nil
+			}
+			if bad := new(unsupported); errors.As(err, &bad) { // the request cannot be put to this target; it is not the server's fault
+				breaker.Abandon()
+				errs = append(errs, fmt.Errorf("%s: %w", t.Upstream, err))
+				continue next
 			}
 			breaker.Failure()
 			if err == nil {
@@ -321,6 +344,9 @@ next:
 	return Target{}, nil, rejected, errors.Join(errs...)
 }
 
+// unsupported means that the request cannot be expressed in a target's API.
+type unsupported struct{ error }
+
 // rejection records answers that were paid for and not used.
 type rejection struct {
 	reason string
@@ -328,14 +354,17 @@ type rejection struct {
 }
 
 // check reads the whole answer. If it is usable, resp is left ready to be copied to the client.
-func check(resp *http.Response, req *chatRequest, t Target) (reason string, usd float64) {
+func check(resp *http.Response, req *chatRequest, t Target, api string) (reason string, usd float64) {
 	raw, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if err == nil && api == apiResponses {
+		raw, err = fromResponses(raw)
+	}
 	var answer completion
 	if err != nil || json.Unmarshal(raw, &answer) != nil {
 		return "unreadable answer", 0
 	}
-	if reason := problem(answer, req.tools); reason != "" {
+	if reason := problem(answer, req.tools); t.Check && reason != "" {
 		return reason, t.cost(answer.Usage)
 	}
 	if req.stream {
@@ -353,7 +382,15 @@ func (g *Gateway) send(ctx context.Context, req *chatRequest, t Target) (*http.R
 	defer span.End() // the span covers the wait for the first byte; the parent covers the whole answer
 	start := time.Now()
 	u := g.cfg.Upstreams[t.Upstream]
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(u.BaseURL, "/")+"/chat/completions", bytes.NewReader(req.bodyFor(t)))
+	body, err := req.bodyFor(t, u.API)
+	if err != nil {
+		return nil, &unsupported{err}
+	}
+	path := map[string]string{apiResponses: "/responses"}[u.API]
+	if path == "" {
+		path = "/chat/completions"
+	}
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(u.BaseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

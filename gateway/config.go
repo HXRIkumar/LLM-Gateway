@@ -27,6 +27,8 @@ type Config struct {
 type Upstream struct {
 	BaseURL   string `yaml:"base_url"`
 	APIKeyEnv string `yaml:"api_key_env"`
+	// API is "chat" (the default) or "responses".
+	API string `yaml:"api"`
 	// HeaderTimeout bounds the wait for the first byte. A long answer that is streaming is never cut off.
 	HeaderTimeout time.Duration `yaml:"header_timeout"`
 	// Balance looks up every address behind the name in BaseURL and sends each request to the least
@@ -49,6 +51,9 @@ type Target struct {
 	// Check holds this target's answer until code has verified it, and moves on to the next target if
 	// it is broken. It is meant for a small model in front of a large one.
 	Check bool `yaml:"check"`
+	// Params are added to each request for this target, or replace what the client sent. Targets
+	// differ: one takes a reasoning effort, another a chat template setting.
+	Params map[string]any `yaml:"params"`
 }
 
 type Tenant struct {
@@ -90,6 +95,9 @@ func (c *Config) validate() error {
 	for name, u := range c.Upstreams {
 		if _, err := url.Parse(u.BaseURL); err != nil || u.BaseURL == "" {
 			errs = append(errs, fmt.Errorf("upstream %q needs a valid base_url", name))
+		}
+		if u.API != "" && u.API != apiChat && u.API != apiResponses {
+			errs = append(errs, fmt.Errorf("upstream %q has an unknown api %q", name, u.API))
 		}
 	}
 	for _, t := range c.Tenants {

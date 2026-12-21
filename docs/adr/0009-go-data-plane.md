@@ -31,7 +31,24 @@ Behaviour worth knowing:
   their budget, never more.
 - Breakers stay local. Each gateway finds out about a failing server on its own, after a few requests.
 
-## How this could turn out wrong
+- With `balance: true` the gateway finds the model servers itself and gives each request to the least
+  busy one. A Kubernetes service balances connections, and the gateway keeps its connections open, so
+  a server added by autoscaling would otherwise get next to nothing.
 
-If the measured overhead at 64 concurrent streams is no better than the Python service's, the rewrite
-was not worth it. The comparison will be published either way.
+## Was it worth it?
+
+Measured on 2026-12-22 on an M4 MacBook Air that was also running other work. `gateway/bench` streams
+40 tokens from a fake model server at a fixed pace, first directly and then through each gateway, in
+turns. The table shows what each gateway **added** to the time to the first token.
+
+| Users at once | Go, p50 | Go, p95 | Python, p50 | Python, p95 | Failed, Go | Failed, Python |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | 0.6 ms | 1.2 ms | 22.6 ms | 48.5 ms | 0 of 80 | 0 of 80 |
+| 64 | 1.7 ms | 6.0 ms | 76.7 ms | 188.8 ms | 0 of 640 | 2 of 640 |
+
+The Python service ran two workers with 45 database connections each. With its default pool of 15 it
+failed 661 of 768 requests at 64 users, because each request holds a connection while it waits.
+
+The two do not do the same work. The Python service stores usage in PostgreSQL and limits in Redis on
+the request path; in this run the Go one kept its budget in memory. So this shows what the new request
+path costs, not that Python is slow. With budgets in Redis the Go gateway needs two more round trips.

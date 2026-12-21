@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"time"
 
@@ -28,6 +29,9 @@ type Upstream struct {
 	APIKeyEnv string `yaml:"api_key_env"`
 	// HeaderTimeout bounds the wait for the first byte. A long answer that is streaming is never cut off.
 	HeaderTimeout time.Duration `yaml:"header_timeout"`
+	// Balance looks up every address behind the name in BaseURL and sends each request to the least
+	// busy one. For a headless Kubernetes service in front of model servers.
+	Balance bool `yaml:"balance"`
 }
 
 // Model is a name clients ask for, and the targets that can serve it, in order of preference.
@@ -81,6 +85,11 @@ func (c *Config) validate() error {
 			if _, ok := c.Upstreams[t.Upstream]; !ok {
 				errs = append(errs, fmt.Errorf("model %q uses unknown upstream %q", name, t.Upstream))
 			}
+		}
+	}
+	for name, u := range c.Upstreams {
+		if _, err := url.Parse(u.BaseURL); err != nil || u.BaseURL == "" {
+			errs = append(errs, fmt.Errorf("upstream %q needs a valid base_url", name))
 		}
 	}
 	for _, t := range c.Tenants {

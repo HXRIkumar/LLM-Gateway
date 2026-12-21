@@ -36,10 +36,10 @@ type Gateway struct {
 	clients  map[string]*http.Client
 }
 
-func NewGateway(cfg *Config) *Gateway {
+func NewGateway(cfg *Config, store Store) *Gateway {
 	g := &Gateway{cfg: cfg, accounts: map[string]*Account{}, breakers: map[string]*Breaker{}, clients: map[string]*http.Client{}}
 	for _, t := range cfg.Tenants {
-		g.accounts[t.KeySHA256] = NewAccount(t)
+		g.accounts[t.KeySHA256] = &Account{Tenant: t, store: store}
 	}
 	for name, u := range cfg.Upstreams {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -172,7 +172,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid_api_key", "Unknown API key.")
 		return
 	}
-	if !account.TakeRequest() {
+	if !account.TakeRequest(r.Context()) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "Too many requests.")
 		return
@@ -201,13 +201,21 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	defer span.End()
 
 	reserved := req.worstCase(model.Targets)
-	if !account.Reserve(reserved) {
+	ok, err = account.Reserve(ctx, reserved)
+	if err != nil {
+		span.SetStatus(codes.Error, "budget not checked")
+		slog.Error("budget not checked", "tenant", account.Name, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "budget_unavailable", "The budget could not be checked. Try again shortly.")
+		return
+	}
+	if !ok {
 		span.SetStatus(codes.Error, "budget exceeded")
 		writeError(w, http.StatusPaymentRequired, "budget_exceeded", "This request could exceed the remaining budget.")
 		return
 	}
 	var spent float64
-	defer func() { account.Settle(reserved, spent) }()
+	// The client may be gone by then, and the money still has to be settled.
+	defer func() { account.Settle(context.WithoutCancel(ctx), reserved, spent) }()
 
 	target, resp, rejected, err := g.dispatch(ctx, req, model.Targets)
 	spent = rejected.usd

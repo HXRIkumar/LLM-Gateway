@@ -23,8 +23,13 @@ Behaviour worth knowing:
 ## Consequences
 
 - Two languages in one repository.
-- Budgets and breakers live in memory for now, which is correct for one replica only. Shared state in
-  Redis is needed before running several.
+- Budgets and rate limits live in Redis when `redis_url` is set, so several gateways share them. Each
+  check and its update are one script: between two commands another gateway could spend the same money.
+- If Redis is down, requests are refused, because money that cannot be counted is not spent. Rate
+  limits are skipped instead: they protect the servers, and refusing everybody would not.
+- A gateway that dies leaves its reservations charged. A crash can make a tenant spend less than
+  their budget, never more.
+- Breakers stay local. Each gateway finds out about a failing server on its own, after a few requests.
 
 ## How this could turn out wrong
 

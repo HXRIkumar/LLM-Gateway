@@ -1,6 +1,7 @@
 # Keys are named here, never written here. A tenant's key is stored as its SHA-256:
 #   printf %s "$KEY" | shasum -a 256
 listen: ":8080"
+# redis_url: redis://localhost:6379/0 # needed as soon as there is more than one gateway
 upstreams:
   openai: { base_url: https://api.openai.com/v1, api_key_env: OPENAI_API_KEY, header_timeout: 60s }
   vllm: { base_url: http://localhost:8000/v1, header_timeout: 30s }

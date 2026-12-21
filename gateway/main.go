@@ -22,12 +22,17 @@ func main() {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
+	store, err := openStore(cfg.RedisURL)
+	if err != nil {
+		slog.Error("invalid redis_url", "error", err)
+		os.Exit(1)
+	}
 	stopTracing, err := startTracing(context.Background())
 	if err != nil {
 		slog.Error("tracing could not start", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: NewGateway(cfg).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: cfg.Listen, Handler: NewGateway(cfg, store).Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	drained := make(chan struct{})

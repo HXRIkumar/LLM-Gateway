@@ -34,7 +34,7 @@ func newGateway(t *testing.T, tenant Tenant, upstreams ...http.HandlerFunc) (*Ga
 		targets = append(targets, Target{Upstream: name, Model: "real-" + name, InputPrice: 1, CachedPrice: 0.1, OutputPrice: 10})
 	}
 	cfg.Models["m"] = Model{Targets: targets}
-	g := NewGateway(cfg)
+	g := NewGateway(cfg, NewMemory())
 	s := httptest.NewServer(g.Handler())
 	t.Cleanup(s.Close)
 	return g, s
@@ -126,7 +126,7 @@ func TestStreamIsForwardedAndCharged(t *testing.T) {
 	if want := "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: [DONE]\n\n"; body != want {
 		t.Errorf("the client did not ask for the usage chunk. Got:\n%s", body)
 	}
-	waitFor(t, func() bool { return g.account().Spent() == (100*1+20*10)/1e6 })
+	waitFor(t, func() bool { return g.account().Spent(t.Context()) == (100*1+20*10)/1e6 })
 	if _, body = post(t, s, testKey, `{"model":"m","stream":true,"stream_options":{"include_usage":true}}`); body != sse {
 		t.Errorf("the client asked for the usage chunk. Got:\n%s", body)
 	}
@@ -178,7 +178,7 @@ func TestParallelRequestsCannotOverspend(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if spent := g.account().Spent(); spent > 0.01 || ok.Load() == 0 || ok.Load()+refused.Load() != 50 {
+	if spent := g.account().Spent(t.Context()); spent > 0.01 || ok.Load() == 0 || ok.Load()+refused.Load() != 50 {
 		t.Fatalf("spent $%.4f of $0.01: %d answered, %d refused", spent, ok.Load(), refused.Load())
 	}
 }

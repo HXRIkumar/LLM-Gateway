@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"sync"
-	"time"
+	"log/slog"
+	"math"
 )
 
 // Account holds one tenant's budget and request rate.
@@ -14,57 +15,53 @@ import (
 // each seeing the same remaining budget.
 type Account struct {
 	Tenant
-	now func() time.Time
-
-	mu       sync.Mutex
-	spent    float64
-	reserved float64
-	tokens   float64
-	filledAt time.Time
+	store Store
 }
 
-func NewAccount(t Tenant) *Account {
-	return &Account{Tenant: t, now: time.Now, tokens: t.RequestsPerMinute, filledAt: time.Now()}
+// Store keeps the counters. Money is counted in whole billionths of a dollar, so that adding and
+// subtracting many small amounts does not drift.
+type Store interface {
+	// TakeRequest is a token bucket that holds one minute of requests.
+	TakeRequest(ctx context.Context, tenant string, perMinute float64) (bool, error)
+	// Charge adds an amount, unless that would exceed the budget. A budget of 0 means no limit.
+	Charge(ctx context.Context, tenant string, nanos, budget int64) (bool, error)
+	Refund(ctx context.Context, tenant string, nanos int64) error
+	Spent(ctx context.Context, tenant string) (int64, error)
 }
 
-// TakeRequest is a token bucket that holds one minute of requests.
-func (a *Account) TakeRequest() bool {
+func nanos(usd float64) int64 { return int64(math.Ceil(usd * 1e9)) }
+
+func (a *Account) TakeRequest(ctx context.Context) bool {
 	if a.RequestsPerMinute <= 0 {
 		return true
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	a.tokens = min(a.RequestsPerMinute, a.tokens+now.Sub(a.filledAt).Minutes()*a.RequestsPerMinute)
-	a.filledAt = now
-	if a.tokens < 1 {
-		return false
+	ok, err := a.store.TakeRequest(ctx, a.Name, a.RequestsPerMinute)
+	if err != nil { // a rate limit protects the servers. Losing it for a while is better than refusing everybody
+		slog.Error("rate limit not checked", "tenant", a.Name, "error", err)
+		return true
 	}
-	a.tokens--
-	return true
+	return ok
 }
 
-func (a *Account) Reserve(usd float64) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.BudgetUSD > 0 && a.spent+a.reserved+usd > a.BudgetUSD {
-		return false
+// Reserve fails when the budget cannot be checked: money that cannot be counted is not spent.
+func (a *Account) Reserve(ctx context.Context, usd float64) (bool, error) {
+	return a.store.Charge(ctx, a.Name, nanos(usd), nanos(a.BudgetUSD))
+}
+
+// Settle returns what was reserved and not used. A gateway that dies before this leaves the whole
+// reservation charged, so a crash can only make a tenant spend less than their budget.
+func (a *Account) Settle(ctx context.Context, reserved, actual float64) {
+	if err := a.store.Refund(ctx, a.Name, nanos(reserved)-nanos(actual)); err != nil {
+		slog.Error("reservation not returned", "tenant", a.Name, "usd", reserved-actual, "error", err)
 	}
-	a.reserved += usd
-	return true
 }
 
-func (a *Account) Settle(reserved, actual float64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.reserved -= reserved
-	a.spent += actual
-}
-
-func (a *Account) Spent() float64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.spent
+func (a *Account) Spent(ctx context.Context) float64 {
+	n, err := a.store.Spent(ctx, a.Name)
+	if err != nil {
+		slog.Error("spending not read", "tenant", a.Name, "error", err)
+	}
+	return float64(n) / 1e9
 }
 
 func hashKey(key string) string {

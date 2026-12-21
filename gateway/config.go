@@ -16,6 +16,9 @@ type Config struct {
 	Models    map[string]Model    `yaml:"models"`
 	Tenants   []Tenant            `yaml:"tenants"`
 	Breaker   BreakerConfig       `yaml:"breaker"`
+	// RedisURL lets several gateways share budgets and rate limits. Without it they are kept in
+	// memory, which is right for a single gateway only.
+	RedisURL string `yaml:"redis_url"`
 }
 
 type Upstream struct {

@@ -55,7 +55,7 @@ func TestARejectedAnswerIsStillPaidFor(t *testing.T) {
 	g, ask := cascade(t, callAnswer("refund", `{}`))
 	ask(`{"model":"m","tools":` + toolList + `}`)
 	one := (10*1.0 + 10*10) / 1e6
-	waitFor(t, func() bool { return g.account().Spent() == one+one })
+	waitFor(t, func() bool { return g.account().Spent(t.Context()) == one+one })
 }
 
 func TestACheckedAnswerCanStillBeStreamed(t *testing.T) {

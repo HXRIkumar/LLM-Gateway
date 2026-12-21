@@ -48,6 +48,14 @@ func NewGateway(cfg *Config, store Store, events *Events) *Gateway {
 		transport.ResponseHeaderTimeout = u.HeaderTimeout
 		g.breakers[name] = NewBreaker(cfg.Breaker)
 		g.clients[name] = &http.Client{Transport: transport}
+		if u.Balance {
+			balancer, err := NewBalancer(u.BaseURL, transport)
+			if err != nil {
+				panic(err) // the configuration has been validated
+			}
+			go balancer.Watch(context.Background())
+			g.clients[name].Transport = balancer
+		}
 	}
 	return g
 }

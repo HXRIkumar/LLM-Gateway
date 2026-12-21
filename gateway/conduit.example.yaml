@@ -1,0 +1,14 @@
+# Keys are named here, never written here. A tenant's key is stored as its SHA-256:
+#   printf %s "$KEY" | shasum -a 256
+listen: ":8080"
+upstreams:
+  openai: { base_url: https://api.openai.com/v1, api_key_env: OPENAI_API_KEY, header_timeout: 60s }
+  vllm: { base_url: http://localhost:8000/v1, header_timeout: 30s }
+models:
+  support:
+    targets: # tried in order
+      - { upstream: vllm, model: served }
+      - { upstream: openai, model: gpt-6-luna, input_price: 0.10, cached_price: 0.01, output_price: 0.50 }
+breaker: { failures: 5, cooldown: 30s }
+tenants:
+  - { name: demo, key_sha256: "0000000000000000000000000000000000000000000000000000000000000000", requests_per_minute: 600, budget_usd: 1 }

@@ -1,0 +1,336 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	maxBody          = 8 << 20
+	attemptsPerRoute = 2
+	defaultMaxOutput = 4096
+)
+
+type Gateway struct {
+	cfg      *Config
+	accounts map[string]*Account // by key hash
+	breakers map[string]*Breaker // by upstream
+	clients  map[string]*http.Client
+}
+
+func NewGateway(cfg *Config) *Gateway {
+	g := &Gateway{cfg: cfg, accounts: map[string]*Account{}, breakers: map[string]*Breaker{}, clients: map[string]*http.Client{}}
+	for _, t := range cfg.Tenants {
+		g.accounts[t.KeySHA256] = NewAccount(t)
+	}
+	for name, u := range cfg.Upstreams {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConnsPerHost = 256 // the default of 2 would reconnect constantly under load
+		transport.ResponseHeaderTimeout = u.HeaderTimeout
+		g.breakers[name] = NewBreaker(cfg.Breaker)
+		g.clients[name] = &http.Client{Transport: transport}
+	}
+	return g
+}
+
+func (g *Gateway) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.HandleFunc("GET /v1/models", g.models)
+	mux.HandleFunc("POST /v1/chat/completions", g.chat)
+	return mux
+}
+
+type usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	Details          struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (t Target) cost(u usage) float64 {
+	fresh := u.PromptTokens - u.Details.CachedTokens
+	return (float64(fresh)*t.InputPrice + float64(u.Details.CachedTokens)*t.CachedPrice + float64(u.CompletionTokens)*t.OutputPrice) / 1e6
+}
+
+// chatRequest keeps every field it does not understand, so new API parameters pass through untouched.
+type chatRequest struct {
+	fields    map[string]json.RawMessage
+	model     string
+	stream    bool
+	wantUsage bool // the client asked for the usage chunk itself
+	maxOutput int
+	size      int
+}
+
+func parseChat(body []byte) (*chatRequest, error) {
+	r := &chatRequest{size: len(body), maxOutput: defaultMaxOutput}
+	if err := json.Unmarshal(body, &r.fields); err != nil {
+		return nil, errors.New("the body is not a JSON object")
+	}
+	var known struct {
+		Model               string `json:"model"`
+		Stream              bool   `json:"stream"`
+		MaxTokens           int    `json:"max_tokens"`
+		MaxCompletionTokens int    `json:"max_completion_tokens"`
+		StreamOptions       struct {
+			IncludeUsage bool `json:"include_usage"`
+		} `json:"stream_options"`
+	}
+	if err := json.Unmarshal(body, &known); err != nil {
+		return nil, fmt.Errorf("invalid request: %w", err)
+	}
+	r.model, r.stream, r.wantUsage = known.Model, known.Stream, known.StreamOptions.IncludeUsage
+	if n := max(known.MaxTokens, known.MaxCompletionTokens); n > 0 {
+		r.maxOutput = n
+	}
+	return r, nil
+}
+
+func (r *chatRequest) bodyFor(t Target) []byte {
+	out := make(map[string]json.RawMessage, len(r.fields)+1)
+	for k, v := range r.fields {
+		out[k] = v
+	}
+	out["model"], _ = json.Marshal(t.Model)
+	if r.stream { // without this a stream carries no token counts, and the budget would not see it
+		out["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+	}
+	body, _ := json.Marshal(out)
+	return body
+}
+
+// worstCase is the most this request could cost on any of its targets. A token is at least one byte.
+func (r *chatRequest) worstCase(targets []Target) float64 {
+	var most float64
+	for _, t := range targets {
+		most = max(most, t.cost(usage{PromptTokens: r.size, CompletionTokens: r.maxOutput}))
+	}
+	return most
+}
+
+func (g *Gateway) authenticate(r *http.Request) *Account {
+	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return nil
+	}
+	return g.accounts[hashKey(key)] // the lookup is on a hash, so its timing says nothing useful about a key
+}
+
+func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
+	if g.authenticate(r) == nil {
+		writeError(w, http.StatusUnauthorized, "invalid_api_key", "Unknown API key.")
+		return
+	}
+	type model struct {
+		ID     string `json:"id"`
+		Object string `json:"object"`
+	}
+	data := []model{}
+	for name := range g.cfg.Models {
+		data = append(data, model{name, "model"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	account := g.authenticate(r)
+	if account == nil {
+		writeError(w, http.StatusUnauthorized, "invalid_api_key", "Unknown API key.")
+		return
+	}
+	if !account.TakeRequest() {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "Too many requests.")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "The request body is too large.")
+		return
+	}
+	req, err := parseChat(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	model, ok := g.cfg.Models[req.model]
+	if !ok {
+		writeError(w, http.StatusNotFound, "model_not_found", fmt.Sprintf("Model %q is not configured.", req.model))
+		return
+	}
+	reserved := req.worstCase(model.Targets)
+	if !account.Reserve(reserved) {
+		writeError(w, http.StatusPaymentRequired, "budget_exceeded", "This request could exceed the remaining budget.")
+		return
+	}
+	var spent float64
+	defer func() { account.Settle(reserved, spent) }()
+
+	target, resp, err := g.dispatch(r.Context(), req, model.Targets)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client has gone
+		}
+		slog.Warn("no upstream answered", "model", req.model, "error", err)
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "No upstream could answer this request.")
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.Header().Set("X-Conduit-Upstream", target.Upstream)
+	w.WriteHeader(resp.StatusCode)
+	var used usage
+	if req.stream && resp.StatusCode == http.StatusOK {
+		used, err = copyStream(w, resp.Body, req.wantUsage)
+	} else {
+		used, err = copyBody(w, resp.Body)
+	}
+	spent = target.cost(used)
+	if err != nil && used == (usage{}) {
+		// Cut off before the upstream reported usage. Something was generated, so charge the reservation.
+		spent = reserved
+	}
+	slog.Info("chat", "tenant", account.Name, "model", req.model, "upstream", target.Upstream, "status", resp.StatusCode, "stream", req.stream,
+		"input_tokens", used.PromptTokens, "output_tokens", used.CompletionTokens, "usd", spent, "ms", time.Since(start).Milliseconds())
+}
+
+// dispatch tries each target in order. It returns as soon as one starts to answer; from then on the
+// answer belongs to the client and there is no second try, because half an answer cannot be taken back.
+func (g *Gateway) dispatch(ctx context.Context, req *chatRequest, targets []Target) (Target, *http.Response, error) {
+	var errs []error
+	for _, t := range targets {
+		breaker := g.breakers[t.Upstream]
+		for attempt := range attemptsPerRoute {
+			if attempt > 0 && !sleep(ctx, time.Duration(50+rand.IntN(100))*time.Millisecond) {
+				return t, nil, ctx.Err()
+			}
+			if !breaker.Allow() {
+				errs = append(errs, fmt.Errorf("%s: circuit open", t.Upstream))
+				break
+			}
+			resp, err := g.send(ctx, req, t)
+			if ctx.Err() != nil {
+				breaker.Abandon()
+				if resp != nil {
+					resp.Body.Close()
+				}
+				return t, nil, ctx.Err()
+			}
+			if err == nil && !retryable(resp.StatusCode) {
+				breaker.Success()
+				return t, resp, nil
+			}
+			breaker.Failure()
+			if err == nil {
+				err = fmt.Errorf("status %d", resp.StatusCode)
+				resp.Body.Close()
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", t.Upstream, err))
+		}
+	}
+	return Target{}, nil, errors.Join(errs...)
+}
+
+func (g *Gateway) send(ctx context.Context, req *chatRequest, t Target) (*http.Response, error) {
+	u := g.cfg.Upstreams[t.Upstream]
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(u.BaseURL, "/")+"/chat/completions", bytes.NewReader(req.bodyFor(t)))
+	if err != nil {
+		return nil, err
+	}
+	out.Header.Set("Content-Type", "application/json")
+	if u.APIKeyEnv != "" {
+		out.Header.Set("Authorization", "Bearer "+os.Getenv(u.APIKeyEnv))
+	}
+	return g.clients[t.Upstream].Do(out)
+}
+
+func retryable(status int) bool { return status == http.StatusTooManyRequests || status >= 500 }
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+func copyBody(w io.Writer, body io.Reader) (usage, error) {
+	raw, err := io.ReadAll(body)
+	var parsed struct {
+		Usage usage `json:"usage"`
+	}
+	_ = json.Unmarshal(raw, &parsed) // an error body has no usage, and is passed on as it is
+	if _, werr := w.Write(raw); err == nil {
+		err = werr
+	}
+	return parsed.Usage, err
+}
+
+// copyStream forwards server-sent events as they arrive and reads the token counts on the way past.
+func copyStream(w http.ResponseWriter, body io.Reader, wantUsage bool) (usage, error) {
+	var used usage
+	var clientErr error
+	flush := http.NewResponseController(w).Flush
+	lines := bufio.NewReaderSize(body, 32<<10)
+	dropBlank := false
+	for {
+		line, err := lines.ReadBytes('\n')
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok && bytes.Contains(data, []byte(`"usage"`)) {
+			var chunk struct {
+				Usage   *usage            `json:"usage"`
+				Choices []json.RawMessage `json:"choices"`
+			}
+			if json.Unmarshal(data, &chunk) == nil && chunk.Usage != nil {
+				used = *chunk.Usage
+				if !wantUsage && len(chunk.Choices) == 0 { // we asked for this chunk, the client did not
+					line, dropBlank = nil, true
+				}
+			}
+		} else if dropBlank && len(bytes.TrimSpace(line)) == 0 {
+			line, dropBlank = nil, false
+		}
+		if len(line) > 0 && clientErr == nil {
+			if _, clientErr = w.Write(line); clientErr == nil {
+				clientErr = flush()
+			}
+		}
+		if err == io.EOF {
+			return used, clientErr
+		}
+		if err != nil {
+			return used, err
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeError uses OpenAI's error shape, so their client libraries raise the right exception.
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	kind := "invalid_request_error"
+	if status >= 500 {
+		kind = "server_error"
+	}
+	writeJSON(w, status, map[string]any{"error": map[string]any{"message": message, "type": kind, "code": code, "param": nil}})
+}

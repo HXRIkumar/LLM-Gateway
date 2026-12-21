@@ -14,6 +14,13 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -47,6 +54,7 @@ func NewGateway(cfg *Config) *Gateway {
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /v1/models", g.models)
 	mux.HandleFunc("POST /v1/chat/completions", g.chat)
 	return mux
@@ -184,20 +192,31 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "model_not_found", fmt.Sprintf("Model %q is not configured.", req.model))
 		return
 	}
+	inFlight.WithLabelValues(req.model).Inc()
+	defer inFlight.WithLabelValues(req.model).Dec()
+	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx, span := tracer.Start(ctx, "chat "+req.model, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(
+		attribute.String("gen_ai.operation.name", "chat"), attribute.String("gen_ai.request.model", req.model),
+		attribute.String("conduit.tenant", account.Name), attribute.Bool("conduit.stream", req.stream)))
+	defer span.End()
+
 	reserved := req.worstCase(model.Targets)
 	if !account.Reserve(reserved) {
+		span.SetStatus(codes.Error, "budget exceeded")
 		writeError(w, http.StatusPaymentRequired, "budget_exceeded", "This request could exceed the remaining budget.")
 		return
 	}
 	var spent float64
 	defer func() { account.Settle(reserved, spent) }()
 
-	target, resp, rejected, err := g.dispatch(r.Context(), req, model.Targets)
+	target, resp, rejected, err := g.dispatch(ctx, req, model.Targets)
 	spent = rejected.usd
 	if err != nil {
 		if r.Context().Err() != nil {
 			return // the client has gone
 		}
+		span.SetStatus(codes.Error, "no upstream answered")
+		requests.WithLabelValues(account.Name, req.model, "none", "502").Inc()
 		slog.Warn("no upstream answered", "model", req.model, "error", err)
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusBadGateway, "upstream_unavailable", "No upstream could answer this request.")
@@ -209,6 +228,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Conduit-Upstream", target.Upstream)
 	if rejected.reason != "" {
 		w.Header().Set("X-Conduit-Escalated", rejected.reason)
+		escalations.WithLabelValues(req.model).Inc()
 	}
 	w.WriteHeader(resp.StatusCode)
 	var used usage
@@ -222,7 +242,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		// Cut off before the upstream reported usage. Something was generated, so charge the reservation.
 		spent = reserved
 	}
-	slog.Info("chat", "tenant", account.Name, "model", req.model, "upstream", target.Upstream, "status", resp.StatusCode, "stream", req.stream,
+	record(account.Name, req.model, target, resp.StatusCode, used, spent)
+	span.SetAttributes(attribute.String("conduit.upstream", target.Upstream), attribute.String("conduit.escalated", rejected.reason),
+		attribute.Int("gen_ai.usage.input_tokens", used.PromptTokens), attribute.Int("gen_ai.usage.output_tokens", used.CompletionTokens),
+		attribute.Float64("conduit.cost_usd", spent))
+	slog.Info("chat", "trace", span.SpanContext().TraceID().String(), "tenant", account.Name, "model", req.model, "upstream", target.Upstream, "status", resp.StatusCode, "stream", req.stream,
 		"input_tokens", used.PromptTokens, "output_tokens", used.CompletionTokens, "usd", spent, "escalated", rejected.reason, "ms", time.Since(start).Milliseconds())
 }
 
@@ -301,6 +325,9 @@ func check(resp *http.Response, req *chatRequest, t Target) (reason string, usd 
 }
 
 func (g *Gateway) send(ctx context.Context, req *chatRequest, t Target) (*http.Response, error) {
+	ctx, span := tracer.Start(ctx, "ask "+t.Upstream, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.String("gen_ai.response.model", t.Model)))
+	defer span.End() // the span covers the wait for the first byte; the parent covers the whole answer
+	start := time.Now()
 	u := g.cfg.Upstreams[t.Upstream]
 	out, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(u.BaseURL, "/")+"/chat/completions", bytes.NewReader(req.bodyFor(t)))
 	if err != nil {
@@ -310,7 +337,15 @@ func (g *Gateway) send(ctx context.Context, req *chatRequest, t Target) (*http.R
 	if u.APIKeyEnv != "" {
 		out.Header.Set("Authorization", "Bearer "+os.Getenv(u.APIKeyEnv))
 	}
-	return g.clients[t.Upstream].Do(out)
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(out.Header))
+	resp, err := g.clients[t.Upstream].Do(out)
+	if err != nil {
+		span.SetStatus(codes.Error, "no answer")
+		return nil, err
+	}
+	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+	firstByte.WithLabelValues(req.model, t.Upstream).Observe(since(start))
+	return resp, nil
 }
 
 func retryable(status int) bool { return status == http.StatusTooManyRequests || status >= 500 }

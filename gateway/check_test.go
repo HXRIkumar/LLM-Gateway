@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const tools = `[{"type":"function","function":{"name":"cancel","parameters":{"type":"object","required":["order_id"],"properties":{
+const toolList = `[{"type":"function","function":{"name":"cancel","parameters":{"type":"object","required":["order_id"],"properties":{
 	"order_id":{"type":"string"},"reason":{"type":"string","enum":["mistake","unwanted"]},"items":{"type":"array","items":{"type":"integer"}}}}}}]`
 
 func callAnswer(name, args string) string {
@@ -39,7 +39,7 @@ func TestSmallModelAnswers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ask := cascade(t, c.answer)
-			resp, _ := ask(`{"model":"m","tools":` + tools + `}`)
+			resp, _ := ask(`{"model":"m","tools":` + toolList + `}`)
 			want := "u0"
 			if c.reason != "" {
 				want = "u1"
@@ -53,14 +53,14 @@ func TestSmallModelAnswers(t *testing.T) {
 
 func TestARejectedAnswerIsStillPaidFor(t *testing.T) {
 	g, ask := cascade(t, callAnswer("refund", `{}`))
-	ask(`{"model":"m","tools":` + tools + `}`)
+	ask(`{"model":"m","tools":` + toolList + `}`)
 	one := (10*1.0 + 10*10) / 1e6
 	waitFor(t, func() bool { return g.account().Spent() == one+one })
 }
 
 func TestACheckedAnswerCanStillBeStreamed(t *testing.T) {
 	_, ask := cascade(t, callAnswer("cancel", `{"order_id":"W1"}`))
-	resp, body := ask(`{"model":"m","stream":true,"tools":` + tools + `}`)
+	resp, body := ask(`{"model":"m","stream":true,"tools":` + toolList + `}`)
 	if resp.Header.Get("Content-Type") != "text/event-stream" || !strings.Contains(body, `"delta":{`) || !strings.Contains(body, `"index":0`) ||
 		strings.Contains(body, "usage") || !strings.HasSuffix(body, "data: [DONE]\n\n") {
 		t.Fatalf("got %s", body)

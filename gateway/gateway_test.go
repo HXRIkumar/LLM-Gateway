@@ -34,7 +34,7 @@ func newGateway(t *testing.T, tenant Tenant, upstreams ...http.HandlerFunc) (*Ga
 		targets = append(targets, Target{Upstream: name, Model: "real-" + name, InputPrice: 1, CachedPrice: 0.1, OutputPrice: 10})
 	}
 	cfg.Models["m"] = Model{Targets: targets}
-	g := NewGateway(cfg, NewMemory())
+	g := NewGateway(cfg, NewMemory(), nil)
 	s := httptest.NewServer(g.Handler())
 	t.Cleanup(s.Close)
 	return g, s

@@ -27,12 +27,17 @@ func main() {
 		slog.Error("invalid redis_url", "error", err)
 		os.Exit(1)
 	}
+	events, err := openEvents(cfg.KafkaBrokers)
+	if err != nil {
+		slog.Error("invalid kafka_brokers", "error", err)
+		os.Exit(1)
+	}
 	stopTracing, err := startTracing(context.Background())
 	if err != nil {
 		slog.Error("tracing could not start", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: NewGateway(cfg, store).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: cfg.Listen, Handler: NewGateway(cfg, store, events).Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	drained := make(chan struct{})
@@ -42,6 +47,7 @@ func main() {
 		drain, cancel := context.WithTimeout(context.Background(), 60*time.Second) // let running answers finish
 		defer cancel()
 		_ = server.Shutdown(drain)
+		events.Close(drain)
 		_ = stopTracing(drain)
 	}()
 	slog.Info("listening", "address", cfg.Listen)

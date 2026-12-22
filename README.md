@@ -48,7 +48,8 @@ flowchart LR
 ```
 
 - **Budgets that parallel requests cannot overspend.** A request reserves its worst case first and
-  settles for the real cost. Checking only past spending lets many requests through together.
+  settles for the real cost. Checking only past spending lets many requests through together. A request
+  that sets no longest answer is given one, 4,096 tokens, or the worst case would be a guess.
 - **Small model first.** An answer marked `check` is held until its tool calls match the schemas in the
   request. A broken one goes to the next model, and the reason is in `X-Conduit-Escalated`.
 - **No second try once an answer has started.** Half an answer cannot be taken back.

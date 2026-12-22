@@ -63,7 +63,8 @@ type Tenant struct {
 	Name              string  `yaml:"name"`
 	KeySHA256         string  `yaml:"key_sha256"`
 	RequestsPerMinute float64 `yaml:"requests_per_minute"`
-	BudgetUSD         float64 `yaml:"budget_usd"`
+	// BudgetUSD of 0 means no limit. With a budget, a request that sets no longest answer gets 4,096 tokens.
+	BudgetUSD float64 `yaml:"budget_usd"`
 }
 
 type BreakerConfig struct {

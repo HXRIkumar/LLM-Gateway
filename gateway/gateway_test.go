@@ -183,6 +183,31 @@ func TestParallelRequestsCannotOverspend(t *testing.T) {
 	}
 }
 
+func TestAnAnswerCannotBeLongerThanWhatWasReserved(t *testing.T) {
+	for name, c := range map[string]struct {
+		budget float64
+		body   string
+		limit  any // what the model is told
+	}{
+		"no limit asked for, with a budget":    {1, `{"model":"m"}`, float64(defaultMaxOutput)},
+		"no limit asked for, without a budget": {0, `{"model":"m"}`, nil},
+		"the client's own limit stays":         {1, `{"model":"m","max_completion_tokens":7}`, 7.0},
+		"the older name counts too":            {1, `{"model":"m","max_tokens":7}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got map[string]any
+			_, s := newGateway(t, Tenant{BudgetUSD: c.budget}, func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				answer(w, 1, 1)
+			})
+			post(t, s, testKey, c.body)
+			if got["max_completion_tokens"] != c.limit {
+				t.Fatalf("the model was told %v", got["max_completion_tokens"])
+			}
+		})
+	}
+}
+
 func TestRequestRateIsLimitedPerTenant(t *testing.T) {
 	_, s := newGateway(t, Tenant{RequestsPerMinute: 2}, func(w http.ResponseWriter, _ *http.Request) { answer(w, 1, 1) })
 	var last int

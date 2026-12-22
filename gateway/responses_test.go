@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const conversation = `{"model":"m","reasoning_effort":"none","max_tokens":50,"messages":[
+const conversation = `{"model":"m","reasoning_effort":"none","top_k":20,"max_tokens":50,"messages":[
 	{"role":"system","content":"Be exact."},
 	{"role":"user","content":[{"type":"text","text":"Cancel W1"}]},
 	{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"cancel","arguments":"{\"order_id\":\"W1\"}"}}]},
@@ -26,7 +26,7 @@ func responsesGateway(t *testing.T, answer string, got *map[string]any) func(bod
 	u := g.cfg.Upstreams["u0"]
 	u.API = apiResponses
 	g.cfg.Upstreams["u0"] = u
-	g.cfg.Models["m"].Targets[0].Params = map[string]any{"reasoning_effort": "low"}
+	g.cfg.Models["m"].Targets[0].Params = map[string]any{"reasoning_effort": "low", "top_k": nil}
 	return func(body string) (*http.Response, string) { return post(t, s, testKey, body) }
 }
 

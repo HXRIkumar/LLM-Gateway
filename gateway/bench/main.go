@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -72,10 +73,13 @@ func serve(addr string, slots int, ctx context.Context) error {
 	return nil
 }
 
-type sample struct{ first, total time.Duration }
+type sample struct {
+	first, total time.Duration
+	tokens       int
+}
 
-func ask(client *http.Client, url, key string, body []byte) (sample, error) {
-	req, _ := http.NewRequest(http.MethodPost, url+"/chat/completions", bytes.NewReader(body))
+func ask(client *http.Client, url, key string, request func() []byte) (sample, error) {
+	req, _ := http.NewRequest(http.MethodPost, url+"/chat/completions", bytes.NewReader(request()))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	start := time.Now()
@@ -88,23 +92,40 @@ func ask(client *http.Client, url, key string, body []byte) (sample, error) {
 		return sample{}, fmt.Errorf("status %d", resp.StatusCode)
 	}
 	var s sample
-	seen := 0
 	for lines := bufio.NewScanner(resp.Body); lines.Scan(); {
-		if strings.Contains(lines.Text(), `"content"`) {
-			if seen++; seen == 1 {
-				s.first = time.Since(start)
-			}
+		data, ok := strings.CutPrefix(lines.Text(), "data: ")
+		if !ok || data == "[DONE]" {
+			continue
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage *struct {
+				Tokens int `json:"completion_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			return s, err
+		}
+		if s.first == 0 && len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+			s.first = time.Since(start)
+		}
+		if chunk.Usage != nil {
+			s.tokens = chunk.Usage.Tokens
 		}
 	}
 	s.total = time.Since(start)
-	if seen != tokens {
-		return s, fmt.Errorf("got %d of %d tokens", seen, tokens)
+	if s.first == 0 || s.tokens != tokens {
+		return s, fmt.Errorf("got %d of %d tokens", s.tokens, tokens)
 	}
 	return s, nil
 }
 
 // soak keeps a number of users asking for a while and reports each window as it ends.
-func soak(client *http.Client, url, key string, body []byte, users int, total, window time.Duration) (failed int) {
+func soak(client *http.Client, url, key string, request func() []byte, users int, total, window time.Duration) (failed int) {
 	type result struct {
 		at time.Duration
 		s  sample
@@ -116,7 +137,7 @@ func soak(client *http.Client, url, key string, body []byte, users int, total, w
 	for range users {
 		wg.Go(func() {
 			for time.Since(start) < total {
-				s, err := ask(client, url, key, body)
+				s, err := ask(client, url, key, request)
 				results <- result{time.Since(start), s, err}
 			}
 		})
@@ -172,6 +193,8 @@ func main() {
 	rounds := flag.Int("rounds", 20, "requests per user and URL")
 	long := flag.Duration("for", 0, "keep asking the first URL for this long")
 	window := flag.Duration("window", 10*time.Second, "with -for: how often to report")
+	vllm := flag.Bool("vllm", false, "the servers are real vLLM servers: make every answer the same length")
+	policy := flag.Bool("policy", false, "let all requests share a long system prompt")
 	model := flag.String("model", "fake", "model name to ask for")
 	flag.Parse()
 	if *addr != "" {
@@ -182,12 +205,22 @@ func main() {
 		}
 		return
 	}
-	// About 6 KB, the size of a support conversation with its tool results.
-	body := fmt.Appendf(nil, `{"model":%q,"stream":true,"max_tokens":64,"messages":[{"role":"user","content":%q}]}`, *model, strings.Repeat("Where is my order? ", 320))
+	// About 6 KB, the size of a support conversation with its tool results. A real server would remember
+	// a text it has just read, so each request differs from its first words on, unless -policy is set.
+	// Then all share a long beginning, as conversations under one policy do.
+	request := func() []byte {
+		shared, own := "", fmt.Sprintf("Request %d. ", rand.Uint64())+strings.Repeat("Where is my order? ", 320)
+		if *policy {
+			shared, own = strings.Repeat("Refunds need a receipt and take five days. ", 110), fmt.Sprintf("Request %d. ", rand.Uint64())+strings.Repeat("Where is my order? ", 75)
+		}
+		// ignore_eos is vLLM's: without it a model stops when it has said enough, and runs cannot be compared.
+		return fmt.Appendf(nil, `{"model":%q,"stream":true,"stream_options":{"include_usage":true},"max_tokens":%d%s,"messages":[{"role":"system","content":%q},{"role":"user","content":%q}]}`,
+			*model, tokens, map[bool]string{true: `,"ignore_eos":true,"chat_template_kwargs":{"enable_thinking":false}`}[*vllm], "You are a support agent. "+shared, own)
+	}
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: *users}}
 	if *long > 0 {
 		_, url, _ := strings.Cut(flag.Arg(0), "=")
-		if soak(client, url, os.Getenv("BENCH_KEY"), body, *users, *long, *window) > 0 {
+		if soak(client, url, os.Getenv("BENCH_KEY"), request, *users, *long, *window) > 0 {
 			os.Exit(1)
 		}
 		return
@@ -200,7 +233,7 @@ func main() {
 			var wg sync.WaitGroup
 			for range *users {
 				wg.Go(func() {
-					s, err := ask(client, url, os.Getenv("BENCH_KEY"), body)
+					s, err := ask(client, url, os.Getenv("BENCH_KEY"), request)
 					mu.Lock()
 					defer mu.Unlock()
 					if round == 0 {

@@ -119,6 +119,16 @@ func parseChat(body []byte) (*chatRequest, error) {
 	return r, nil
 }
 
+// limitOutput makes the reservation true. It assumes a longest answer, so if the client did not set one,
+// the model has to be told. Otherwise one long answer could cost more than the budget has left.
+func (r *chatRequest) limitOutput() {
+	_, old := r.fields["max_tokens"]
+	_, current := r.fields["max_completion_tokens"]
+	if !old && !current {
+		r.fields["max_completion_tokens"] = fmt.Appendf(nil, "%d", r.maxOutput)
+	}
+}
+
 func (r *chatRequest) bodyFor(t Target, api string) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(r.fields)+1)
 	for k, v := range r.fields {
@@ -226,6 +236,9 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		attribute.String("conduit.tenant", account.Name), attribute.Bool("conduit.stream", req.stream)))
 	defer span.End()
 
+	if account.BudgetUSD > 0 {
+		req.limitOutput()
+	}
 	reserved := req.worstCase(model.Targets)
 	ok, err = account.Reserve(ctx, reserved)
 	if err != nil {

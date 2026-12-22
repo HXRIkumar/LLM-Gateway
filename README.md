@@ -1,32 +1,85 @@
 <div align="center">
 
-# Conduit
+# CONDUIT
 
-**The open-source AI Gateway.** One OpenAI-compatible API in front of every model provider — with routing, reliability, cost control, governance, and observability built in.
+**One OpenAI-compatible API in front of every model server.**<br>
+It adds 2 ms, never overspends a budget, and can stop without failing a request.
 
-> **Engineering walkthrough:** this version adds a
-> dependency-free `conduit architecture` command, unit coverage, and a concise
-> [`docs/INTERVIEW_GUIDE.md`](docs/INTERVIEW_GUIDE.md) for understanding the gateway's
-> request lifecycle and failure boundaries.
+[![Gateway](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml/badge.svg)](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml)
+![Go](https://img.shields.io/badge/request_path-Go-00ADD8?logo=go&logoColor=white)
+![Python](https://img.shields.io/badge/control_plane-Python-3776AB?logo=python&logoColor=white)
 
-*NGINX / Kong / Envoy — but for LLM traffic.*
-
-`OpenAI-compatible` · `async` · `multi-provider` · `self-hostable`
+[Measured](#measured) · [The gateway in Go](#the-gateway-in-go) · [The control plane in Python](#the-control-plane-in-python) · [Decisions](docs/adr)
 
 </div>
 
-> **Status:** early development. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the plan and what's built.
-> **Name:** `Conduit` is a working codename — verify availability before any public release.
+## Measured
 
----
+What the gateway **adds** to the time to the first token. A fake model server streams at a fixed pace;
+the load goes to it directly and through each gateway, in turns ([method and caveats](docs/adr/0009-go-data-plane.md#was-it-worth-it)).
 
-## Why
+| Users at once | Go, p50 | Go, p95 | Python, p50 | Python, p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | **0.6 ms** | **1.2 ms** | 22.6 ms | 48.5 ms |
+| 64 | **1.7 ms** | **6.0 ms** | 76.7 ms | 188.8 ms |
+
+On Kubernetes, with two gateways and 64 users ([Switchboard's cluster](https://github.com/HXRIkumar/switchboard/tree/main/deploy/k8s)):
+
+| | |
+| --- | --- |
+| Requests that failed while a gateway and a model server were deleted | 0 of 8,142 (7 of 9,454 before the [fix](https://github.com/HXRIkumar/LLM-Gateway/pull/8)) |
+| Metered cost against charged budget, 41,247 requests | $4.9501691 and $4.9501691 |
+
+Everything ran on one laptop. The model servers were stand-ins, so this is about the gateway, not a model.
+
+## The gateway in Go
+
+[`gateway/`](gateway) serves `/v1/chat/completions` and `/v1/models`. An OpenAI client works with it
+unchanged.
+
+```mermaid
+flowchart LR
+  A[Your app<br/>OpenAI SDK] --> G[Conduit]
+  G -- "1. try the small model" --> S[vLLM]
+  G -- "2. if its answer is broken<br/>or it is down" --> L[OpenAI]
+  G <-- "budgets, rate limits" --> R[(Redis)]
+  G -- "one event per request" --> K{{Kafka}}
+  G -. traces, metrics .-> O[OpenTelemetry<br/>Prometheus]
+```
+
+- **Budgets that parallel requests cannot overspend.** A request reserves its worst case first and
+  settles for the real cost. Checking only past spending lets many requests through together.
+- **Small model first.** An answer marked `check` is held until its tool calls match the schemas in the
+  request. A broken one goes to the next model, and the reason is in `X-Conduit-Escalated`.
+- **No second try once an answer has started.** Half an answer cannot be taken back.
+- **The least busy server gets the request.** Kubernetes balances connections, and a gateway keeps its
+  connections open, so a new server would get next to nothing.
+- **It can stop.** It asks clients to connect elsewhere, finishes what it is streaming, then leaves.
+- **Chat in, Responses API out**, for models that only reason and use tools together there.
+
+```bash
+cd gateway
+cp conduit.example.yaml conduit.yaml      # upstreams, models, tenants
+OPENAI_API_KEY=... go run . -config conduit.yaml
+go test -race ./...
+go run ./bench -serve :9000               # the fake model server, to measure on your own machine
+```
+
+**Limits.** Circuit breakers are per gateway. A gateway that is killed without warning can lose events it
+had not sent to Kafka yet; the same numbers are in its log. The check finds broken answers, not unwise ones.
+
+## The control plane in Python
+
+The Python service came first and still does what the Go one does not: minting keys, storing policies,
+usage history, caching and dashboards. The two do not share a configuration yet.
+
+### Why
 
 Applications should solve business problems, not babysit AI infrastructure. Today every app wires up provider SDKs, retries, fallbacks, rate limits, budgets, logging, and tracing by hand — and re-does it for the next provider.
 
 Conduit is the control plane that owns all of it. Point your existing OpenAI client at Conduit and it decides, per request: which provider, which model, whether to retry, fall back, cache, or reject; whether the budget and rate limits allow it; and how the request is logged and traced. Your code changes the `base_url` and nothing else.
 
-## What it does
+### What it does
 
 - **Drop-in OpenAI compatibility** — a stock OpenAI SDK works unmodified; just change `base_url`.
 - **Multi-provider** — OpenAI and Ollama today; a clean adapter contract for Anthropic, Gemini, Bedrock, vLLM, and anything next.
@@ -36,7 +89,7 @@ Conduit is the control plane that owns all of it. Point your existing OpenAI cli
 - **Observable** — OpenTelemetry traces, Prometheus metrics, Grafana dashboards for cost, latency, tokens, and errors.
 - **Optimized** — exact + semantic response caching, in-flight dedup, opt-in replay, pre-flight cost estimation (`POST /v1/estimate`), error-rate adaptive routing, and a `conduit bench` harness.
 
-## Architecture at a glance
+### Architecture at a glance
 
 ```mermaid
 flowchart LR
@@ -54,7 +107,7 @@ flowchart LR
 
 Conduit uses a hexagonal design: a thin FastAPI edge, an orchestration pipeline, a pure domain core (schemas, routing, reliability), and adapters for providers and infrastructure. Full design in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## Quickstart
+### Quickstart
 
 **Prerequisites:** Docker (with Compose) — and at least one upstream to route to:
 an OpenAI API key, or a local [Ollama](https://ollama.com) with a model pulled.
@@ -115,7 +168,7 @@ curl -s http://localhost:8080/v1/chat/completions \
 `make dev` runs the API against your own Postgres/Redis, and `make key` mints a
 key from the host.
 
-## Observability
+### Observability
 
 Conduit ships with the full observability stack behind a compose profile:
 
@@ -137,7 +190,7 @@ By design, secrets, API keys, and prompt/response bodies never appear in logs,
 spans, or metric labels, and metric label cardinality stays bounded — see
 [ADR-0007](docs/adr/0007-observability.md).
 
-## Optimization
+### Optimization
 
 Conduit cuts cost and latency without any client change (all opt-in or transparent):
 

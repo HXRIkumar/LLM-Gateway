@@ -17,6 +17,9 @@ type Config struct {
 	Models    map[string]Model    `yaml:"models"`
 	Tenants   []Tenant            `yaml:"tenants"`
 	Breaker   BreakerConfig       `yaml:"breaker"`
+	// DrainDelay is how long a gateway that has been told to stop goes on serving, while it asks clients
+	// to connect elsewhere. In Kubernetes about 10 seconds, on a laptop 0.
+	DrainDelay time.Duration `yaml:"drain_delay"`
 	// RedisURL lets several gateways share budgets and rate limits. Without it they are kept in
 	// memory, which is right for a single gateway only.
 	RedisURL string `yaml:"redis_url"`
@@ -52,7 +55,7 @@ type Target struct {
 	// it is broken. It is meant for a small model in front of a large one.
 	Check bool `yaml:"check"`
 	// Params are added to each request for this target, or replace what the client sent. Targets
-	// differ: one takes a reasoning effort, another a chat template setting.
+	// differ: one takes a reasoning effort, another a chat template setting. null removes a field.
 	Params map[string]any `yaml:"params"`
 }
 

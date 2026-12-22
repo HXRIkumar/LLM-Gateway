@@ -126,6 +126,10 @@ func (r *chatRequest) bodyFor(t Target, api string) ([]byte, error) {
 	}
 	out["model"], _ = json.Marshal(t.Model)
 	for k, v := range t.Params {
+		if v == nil { // what one model needs, another may refuse
+			delete(out, k)
+			continue
+		}
 		value, err := json.Marshal(v)
 		if err != nil {
 			return nil, err

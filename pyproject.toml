@@ -8,12 +8,6 @@ license = { text = "TBD" }
 authors = [{ name = "Conduit maintainers" }]
 keywords = ["ai", "gateway", "llm", "openai", "proxy", "infrastructure"]
 
-# MVP (Phase 1) runtime dependencies only. Later phases add their own deps via
-# `uv add` when the phase begins (see docs/ROADMAP.md):
-#   V2: arq (workers)                     — background jobs, health probes, roll-ups
-#   V4: opentelemetry-sdk + exporters,    — tracing
-#       prometheus-client                 — metrics
-#   V5: an embeddings/vector lib          — semantic cache
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",

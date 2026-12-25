@@ -1,4 +1,4 @@
-"""Phase 5 end-to-end: predict + cache + dedup + semantic + adaptive on one path."""
+"""End to end: predict + cache + dedup + semantic + adaptive on one path."""
 
 from __future__ import annotations
 

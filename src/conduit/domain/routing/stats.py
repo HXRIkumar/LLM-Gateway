@@ -1,7 +1,7 @@
 """Live routing signals port (pure).
 
 The domain reads observed latency through this port; an infra/services adapter
-implements it from Phase 2's usage data. A snapshot maps ``(provider, model)`` to
+implements it from the usage data. A snapshot maps ``(provider, model)`` to
 observed latency in ms; a missing entry means "no data yet".
 """
 

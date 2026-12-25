@@ -1,12 +1,11 @@
-"""The request pipeline — the heart of the gateway (CLAUDE.md §5).
+"""The request pipeline — the heart of the gateway (docs/ARCHITECTURE.md §5).
 
     authenticate → validate → preflight → route → execute → account → respond
 
 Authentication and validation happen at the edge and arrive as a ``Principal``
-and a validated request. Preflight enforces rate limits (Task 2) and budgets
-(Task 3); execute is hardened with retry/breaker/fallback (Tasks 4-6); account
-persists usage (Task 1). Reliability collaborators are optional — when absent the
-pipeline degrades to the Phase 1 behaviour, which keeps the domain testable.
+and a validated request. Preflight enforces rate limits and budgets; execute is hardened with retry/breaker/fallback; account
+persists usage. Reliability collaborators are optional — when absent the
+pipeline degrades to the plain request path, which keeps the domain testable.
 """
 
 from __future__ import annotations
@@ -425,7 +424,7 @@ class Gateway:
 
         with self._tracer.start_as_current_span("gateway.route") as span:
             # Concrete models take the static fast path — no policy/stats I/O, no
-            # behaviour change from Phase 1/2. Only aliases run smart routing.
+            # behaviour change from static routing. Only aliases run smart routing.
             if self._router.is_static(request.model):
                 decision = self._router.route(request, requirements, DEFAULT_POLICY, {})
                 objective = "static"

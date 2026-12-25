@@ -1,9 +1,9 @@
 """Request classification (pure): derive capability requirements from a request.
 
-Fills the preflight *classify* seam (CLAUDE.md §5 step 3). Estimates prompt size
+Fills the preflight *classify* seam (docs/ARCHITECTURE.md §5). Estimates prompt size
 (→ required context window), and detects tools, vision (image parts), and JSON
 mode. No I/O — the token estimate is a cheap char-based heuristic, deliberately
-conservative; precise token counting is a V5 concern.
+conservative; it does not count tokens exactly.
 """
 
 from __future__ import annotations

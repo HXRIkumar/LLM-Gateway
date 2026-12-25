@@ -2,7 +2,7 @@
 
 A :class:`RoutingStrategy` turns a request into a :class:`RoutingDecision` — the
 chosen provider and model, an ordered fallback plan, and the reason. Every
-strategy implements this one interface, so the MVP's static mapping and the V3
+strategy implements this one interface, so the static mapping and the smart
 cost/latency/capability strategies are interchangeable behind it. Pure domain:
 no framework, no vendor, no I/O.
 """
@@ -27,7 +27,7 @@ class RoutingTarget:
 class RoutingDecision:
     """The outcome of routing a single request.
 
-    ``fallbacks`` is the ordered plan the reliability layer (V2) walks on
+    ``fallbacks`` is the ordered plan the reliability layer walks on
     failure; it is empty under static routing. ``reason`` is recorded per request
     for later analysis.
     """

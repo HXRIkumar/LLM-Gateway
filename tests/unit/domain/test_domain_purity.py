@@ -1,6 +1,6 @@
 """Architectural guard: the domain core must import no framework or vendor code.
 
-This encodes the dependency rule from CLAUDE.md §4/§7 as an executable test —
+This encodes the dependency rule from docs/ARCHITECTURE.md §4 as an executable test —
 ``domain/`` may depend on Pydantic (its validation library) and the standard
 library only. A regression here means a seam was crossed.
 """

@@ -2,7 +2,7 @@
 
 The stock ``openai`` SDK talks to the Conduit ASGI app in-process (its httpx
 client uses an ASGITransport, which respx does not touch), while respx mocks only
-the *upstream* providers. This proves the Phase 1 promise: a stock OpenAI client
+the *upstream* providers. This proves the main promise: a stock OpenAI client
 works unmodified against both OpenAI and Ollama, unary and streaming, by changing
 only ``model`` — no network, no real keys.
 """

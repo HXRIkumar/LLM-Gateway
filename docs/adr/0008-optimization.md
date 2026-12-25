@@ -5,9 +5,9 @@
 - **Deciders:** Core maintainers
 
 ## Context
-Phase 5 cuts cost and latency without changing client code. It wraps the
-**execute** stage (CLAUDE.md §5 step 6) with cache read/write and feeds the
-Phase 4 observability signals back into routing. Every optimization is optional
+This decision cuts cost and latency without changing client code. It wraps the
+**execute** stage (docs/ARCHITECTURE.md §5) with cache read/write and feeds the
+observability signals back into routing. Every optimization is optional
 and off-by-default where it changes behaviour or stores data; a hit must be
 indistinguishable from a fresh OpenAI-compatible response.
 
@@ -61,7 +61,7 @@ usage) and **never** alters the OpenAI-compatible chat contract.
 
 **Adaptive routing.** The balanced strategy gains an error-rate term via an
 `ErrorStats` port: a provider whose rolling error rate climbs is de-weighted and
-returns as it recovers (latency was already fed in during Phase 3). A
+returns as it recovers (latency was already fed in). A
 `refresh_route_stats` arq worker maintains rolling per-(provider,model) error
 rates in Redis from the usage ledger; `RedisRouteStats` reads them at route time
 and **fails open** (no adaptation on a Redis outage). With no error data the

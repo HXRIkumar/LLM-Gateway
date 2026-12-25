@@ -1,8 +1,8 @@
 """Persistence models — the durable system of record (Postgres).
 
-Phase 1 modelled ``organization`` and ``api_key``. Phase 2 adds ``usage_record``
-(the append-only usage/cost ledger, and the source of truth budgets read from)
-and ``budget``. Routing-policy tables arrive with Phase 3. Gateway-issued keys
+The tables cover organizations, API keys, budgets, routing policies and
+``usage_record``, the append-only usage/cost ledger and the source of truth
+budgets read from. Gateway-issued keys
 are stored only as a hash plus a lookup prefix; the plaintext never touches the DB.
 """
 
@@ -103,7 +103,7 @@ class UsageRecord(Base):
 
 
 class Budget(Base):
-    """A per-org spend cap for a recurring period (org-scoped in Phase 2)."""
+    """A per-org spend cap for a recurring period (org-scoped)."""
 
     __tablename__ = "budget"
 

@@ -1,4 +1,4 @@
-"""Phase 4 Task 4: breaker + governance internals surface as metrics and span events."""
+"""Breaker + governance internals surface as metrics and span events."""
 
 from __future__ import annotations
 

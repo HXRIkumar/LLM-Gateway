@@ -22,7 +22,7 @@ from conduit.domain.schemas import (
 
 
 class ModelPricing(BaseModel):
-    """Per-token pricing, USD per 1K tokens. Feeds cost-aware routing (V3)."""
+    """Per-token pricing, USD per 1K tokens. Feeds cost-aware routing."""
 
     input_per_1k_usd: float = 0.0
     output_per_1k_usd: float = 0.0

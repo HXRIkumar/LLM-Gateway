@@ -1,6 +1,6 @@
 # Conduit — Engineering Conventions
 
-The detailed reference behind `CLAUDE.md` §8. If a rule here ever conflicts with `CLAUDE.md`, `CLAUDE.md` wins and this file should be corrected.
+How the code in this repository is written, tested and reviewed.
 
 ## Code style & structure
 
@@ -28,7 +28,7 @@ The detailed reference behind `CLAUDE.md` §8. If a rule here ever conflicts wit
 - **Test pyramid.** Many fast unit tests over pure `domain/` logic; a focused set of integration tests over the wired system.
 - **Unit tests** (`tests/unit/`) touch no network, DB, or containers. Domain routing, reliability policies, schema validation, cost math — all unit-tested in isolation.
 - **Integration tests** (`tests/integration/`) use **testcontainers** for a real Postgres and Redis, and **respx** to simulate provider HTTP — including success, timeout, 429, 5xx, malformed bodies, and mid-stream failures. Exercise the full pipeline through the FastAPI app via `httpx.AsyncClient`.
-- **Compatibility tests** (Phase 1 DoD): drive Conduit with the actual OpenAI SDK (`base_url` pointed at the test app) for both unary and streaming calls.
+- **Compatibility tests**: drive Conduit with the actual OpenAI SDK (`base_url` pointed at the test app) for both unary and streaming calls.
 - Tests mirror source layout: `tests/unit/<pkg>/test_<module>.py`.
 - No feature merges without tests. Do not use `skip`/`xfail` to hide real breakage. Keep coverage meaningful (assert behavior, not lines) and aim high on `domain/` and `services/`.
 - Tests must be deterministic and independent (no shared order dependence, no reliance on wall-clock or live network).
@@ -37,15 +37,15 @@ The detailed reference behind `CLAUDE.md` §8. If a rule here ever conflicts wit
 
 - **Conventional Commits:** `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `build`, `ci`. Optional scope: `feat(providers): add ollama adapter`. Imperative mood, present tense.
 - One logical change per commit; the tree is green at every commit (`make check` passes).
-- **Branches:** `feat/<slug>`, `fix/<slug>`, `docs/<slug>`. Keep PRs small and scoped to a single roadmap task where possible.
-- **PR description** states: what changed, which roadmap task/phase it advances, how it was tested, and any new dependency or decision (link the ADR).
-- Update docs in the same change as the behavior they describe. Tick the corresponding box in the phase file and refresh `CLAUDE.md` §10 when status moves.
+- **Branches:** `feat/<slug>`, `fix/<slug>`, `docs/<slug>`. Keep PRs small and scoped to one change.
+- **PR description** states: what changed, why, how it was tested, and any new dependency or decision (link the ADR).
+- Update docs in the same change as the behavior they describe.
 - **pre-commit** runs ruff + mypy + basic hygiene; do not bypass it.
 
 ## Dependencies
 
 - Managed with **uv**; `uv.lock` is committed. Add deps with `uv add <pkg>` — never hand-edit `pyproject.toml` deps or the lockfile.
-- The stack in `CLAUDE.md` §3 is fixed. Any new dependency needs a justification in the PR (and an ADR if it's a real architectural choice). Bias toward the standard library and the already-chosen tools; "avoid unnecessary frameworks" is a project constraint, not a suggestion.
+- Keep the stack small. Any new dependency needs a justification in the PR (and an ADR if it's a real architectural choice). Bias toward the standard library and the already-chosen tools; "avoid unnecessary frameworks" is a project constraint, not a suggestion.
 
 ## Security hygiene
 

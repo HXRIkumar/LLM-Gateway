@@ -20,4 +20,4 @@ Use **PostgreSQL 16 as the system of record** (async SQLAlchemy 2.0 + asyncpg + 
 ## Alternatives considered
 - **Postgres only** — one store to run, but per-request counters/limits/caching hammer the relational DB and add latency it isn't suited for. Rejected for the hot path.
 - **Redis only** — fast, but unacceptable for durable, queryable records (usage, cost, audit) that need transactions and reporting. Rejected as system of record.
-- **A dedicated time-series DB for usage now** — premature; usage rows in Postgres are sufficient through V4, with metrics handled by Prometheus. Deferred.
+- **A dedicated time-series DB for usage now** — premature; usage rows in Postgres are sufficient for now, with metrics handled by Prometheus. Deferred.

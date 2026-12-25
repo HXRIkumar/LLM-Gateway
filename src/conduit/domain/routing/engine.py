@@ -1,7 +1,7 @@
 """Routing strategies and the smart routing engine.
 
 ``StaticStrategy`` (the explicit ``model → provider`` map) is the default and is
-used unchanged for any request that names a concrete model — guaranteeing Phase 1
+used unchanged for any request that names a concrete model — guaranteeing static
 back-compat. ``SmartRouter`` adds cost/latency/balanced selection for *aliases*
 only, behind the same ``RoutingDecision`` output the reliability layer consumes.
 """
@@ -110,7 +110,7 @@ class SmartRouter:
         snapshot: LatencySnapshot,
         error_rates: ErrorRateSnapshot | None = None,
     ) -> RoutingDecision:
-        # Concrete model → static, byte-for-byte Phase 1/2 (incl. config fallbacks).
+        # Concrete model → static, byte-for-byte the static path (incl. config fallbacks).
         if self._static.handles(request.model):
             return self._static.route(request)
 

@@ -1,6 +1,6 @@
 """Integration tests for the chat + models endpoints (real Postgres, mocked providers).
 
-Proves the Phase 1 DoD for the unary path: a stock request succeeds against both
+Proves the unary path: a stock request succeeds against both
 OpenAI and Ollama by changing only ``model``; bad keys → 401 and malformed bodies
 → 400, both OpenAI-shaped.
 """

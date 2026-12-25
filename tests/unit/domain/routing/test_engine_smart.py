@@ -51,7 +51,7 @@ def test_concrete_model_bypasses_to_static_regardless_of_objective(objective: st
     decision = router.route(
         _request("gpt-4o-mini"), Requirements(), Policy(objective=objective), {}
     )
-    # Identical to Phase 1/2 static routing, including the configured fallback.
+    # Identical to static routing, including the configured fallback.
     assert decision.provider == "openai"
     assert decision.model == "gpt-4o-mini"
     assert (

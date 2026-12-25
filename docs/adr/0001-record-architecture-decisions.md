@@ -14,7 +14,7 @@ A decision warrants an ADR when it: fixes a technology or datastore, defines a p
 
 ## Consequences
 - The "why" behind big choices is discoverable and stable.
-- Contributors (human or Claude Code) read the relevant ADR before contradicting a decision, and add an ADR to change one.
+- Contributors read the relevant ADR before contradicting a decision, and add an ADR to change one.
 - A little overhead per real decision; none for routine code.
 
 ## Alternatives considered

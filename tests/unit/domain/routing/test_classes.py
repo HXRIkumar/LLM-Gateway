@@ -17,7 +17,7 @@ def _resolver() -> ModelResolver:
 
 
 def test_concrete_model_resolves_to_itself() -> None:
-    # Deterministic, identical to Phase 1's static mapping.
+    # Deterministic, identical to the static mapping.
     assert _resolver().resolve("gpt-4o-mini") == [
         RoutingTarget(provider="openai", model="gpt-4o-mini")
     ]

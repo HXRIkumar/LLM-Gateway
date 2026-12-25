@@ -2,7 +2,7 @@
 
 These run without containers: the readiness dependencies are overridden so no
 real Postgres/Redis is touched. Integration coverage of the real probes lands
-with the datastore foundation (Task 2).
+with the datastore foundation.
 """
 
 from __future__ import annotations

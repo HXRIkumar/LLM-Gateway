@@ -5,8 +5,8 @@
 - **Deciders:** Core maintainers
 
 ## Context
-Phase 4 makes the gateway fully observable. The telemetry seams have existed
-since Phase 1 (`infra/telemetry/`); this phase fills them and fixes the binding
+This decision makes the gateway fully observable. The telemetry seams already
+exist (`infra/telemetry/`); it fills them and fixes the binding
 rules for *where* instrumentation lives, *what* is emitted, and — most
 importantly — *what must never* be emitted. Observability touches every request,
 so the redaction and cardinality rules are as load-bearing as the OpenAI
@@ -52,7 +52,7 @@ Prometheus datasource and three dashboards (overview, per-provider, governance)
 as code from `deploy/grafana/`. All of this lives behind the compose
 `observability` profile (`make up-observability`).
 
-**The cardinality & redaction contract (binding, extends CLAUDE.md §7):**
+**The cardinality & redaction contract (binding, extends the security rules in docs/CONVENTIONS.md):**
 - Metric labels are restricted to low-cardinality dimensions — `provider`,
   `model`, `status`, `direction`, `type`. **Never** per-key, per-user, per-org,
   or per-request labels (that is unbounded cardinality and a cost/memory hazard).

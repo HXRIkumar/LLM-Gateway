@@ -74,7 +74,7 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # ---- Observability stack (V4). Enable with: docker compose --profile observability up ----
+  # ---- Observability stack. Enable with: docker compose --profile observability up ----
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
     profiles: ["observability"]

@@ -3,10 +3,10 @@
 Turns a requested ``model`` into an ordered candidate set:
 
 - A **concrete** provider model (present in the route map) resolves to *itself*,
-  routed to its provider — deterministic and identical to Phase 1 (back-compat).
+  routed to its provider — deterministic and identical to the static mapping.
 - A **logical class/alias** (e.g. ``fast``, ``frontier``) resolves to its
   configured, ordered candidate set spanning providers.
-- Anything else raises ``ModelNotFound`` (the same OpenAI-shaped 404 as Phase 1).
+- Anything else raises ``ModelNotFound`` (the same OpenAI-shaped 404 as before).
 
 Aliases come from configuration, never hardcoded. Concrete-model resolution is
 checked first, so an alias can never change the meaning of a real model name.
@@ -32,7 +32,7 @@ class ModelResolver:
         self._aliases = {name: list(models) for name, models in (aliases or {}).items()}
 
     def resolve(self, model: str) -> list[RoutingTarget]:
-        # Concrete model wins — identical to Phase 1's static mapping.
+        # Concrete model wins — identical to the static mapping.
         if model in self._routes:
             return [RoutingTarget(provider=self._routes[model], model=model)]
 

@@ -5,23 +5,22 @@
 - **Deciders:** Core maintainers
 
 ## Context
-Phase 1 routed by a static `model → provider` map. Phase 3 makes routing
+Routing began as a static `model → provider` map. This decision makes routing
 *intelligent* — choosing among capable providers by cost, latency, or a balanced
 score, under per-key/org policies — without breaking the single most important
 promise: a request that names a concrete model must behave exactly as before.
 
 ## Decision
 
-Routing stays behind the one `RoutingStrategy` interface (ADR-0003 / Phase 1
-Task 7) and produces the same `RoutingDecision` (chosen provider/model + ordered
-fallback plan + reason) that Phase 2's execute/breaker/fallback already consumes.
+Routing stays behind the one `RoutingStrategy` interface (ADR-0003) and produces the same `RoutingDecision` (chosen provider/model + ordered
+fallback plan + reason) that the reliability layer's execute/breaker/fallback already consumes.
 The route stage composes pure pieces:
 
 1. **Classify** (`domain/routing/classify.py`) — derive capability requirements
    from the request (context size, tools, vision, JSON mode).
 2. **Resolve classes** (`domain/routing/classes.py`) — turn the requested model
    into an ordered candidate set. **A concrete model resolves to itself** (its
-   Phase-1 provider); a **logical alias** (`fast`, `frontier`, …) resolves to its
+   original provider); a **logical alias** (`fast`, `frontier`, …) resolves to its
    configured, cross-provider candidate list; anything else is a `ModelNotFound`
    404. Concrete resolution is checked first, so aliases can never shadow a real
    model name.
@@ -34,12 +33,12 @@ The route stage composes pure pieces:
 
 **Back-compat guarantee (binding):** any request naming a concrete provider
 model bypasses strategy selection entirely and uses the static mapping — the
-`StaticStrategy` — so its routing is byte-for-byte the Phase-1 behaviour and the
+`StaticStrategy` — so its routing is byte-for-byte the original behaviour and the
 OpenAI compatibility gate cannot regress. Smart routing is *additive*, reached
 only through aliases/classes or an explicit policy over an alias.
 
 Latency and other live signals are read through a **`LatencyStats` port**
-(`domain/routing/stats.py`), implemented by an infra adapter over Phase 2's
+(`domain/routing/stats.py`), implemented by an infra adapter over the
 rolling data — the domain strategies stay pure and framework-free. Aliases,
 class definitions, and policies come from configuration/DB, never hardcoded.
 

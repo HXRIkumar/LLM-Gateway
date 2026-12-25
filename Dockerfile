@@ -40,8 +40,7 @@ RUN groupadd --system conduit && useradd --system --gid conduit --home /app cond
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY src ./src
-# alembic.ini is created in Phase 1 Task 2; image builds (`make up`) begin at Task 11,
-# by which point it exists. It is needed so the container can run `alembic upgrade head`.
+# alembic.ini is needed so the container can run `alembic upgrade head`.
 COPY alembic.ini ./alembic.ini
 
 USER conduit

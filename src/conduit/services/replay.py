@@ -1,7 +1,7 @@
 """Replay capture + lookup (opt-in, off by default).
 
 Persists the canonical request + response so a recorded request can later be
-re-run through the current pipeline (services/replay Task 5). Capture stores the
+re-run through the current pipeline (services/replay). Capture stores the
 bodies (needed to replay) but never auth headers, key plaintext, or upstream
 credentials — those never reach this layer.
 """

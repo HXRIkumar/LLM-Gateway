@@ -1,7 +1,7 @@
 # Conduit — Architecture & System Design
 
-**Owner:** Core maintainers · **Status legend:** ✅ built / committed · ⚠️ later-phase
-**Purpose:** The canonical design of Conduit — components and responsibilities, the request lifecycle, the provider contract, the routing and reliability layers, the data model, and cross-cutting concerns. Keep this in sync with the code; it is the reference `CLAUDE.md` points to.
+**Status legend:** ✅ built · ⚠️ not built yet
+**Purpose:** The canonical design of Conduit — components and responsibilities, the request lifecycle, the provider contract, the routing and reliability layers, the data model, and cross-cutting concerns. Keep this in sync with the code.
 
 ---
 
@@ -130,7 +130,7 @@ flowchart TD
 
 ## 5. Request lifecycle
 
-The pipeline in `services/gateway.py`. Every stage is a defined seam; a stage may be a no-op until its phase lands.
+The pipeline in `services/gateway.py`. Every stage is a defined seam.
 
 ```mermaid
 sequenceDiagram
@@ -148,17 +148,17 @@ sequenceDiagram
     Edge->>Pipe: normalized request + principal
     Pipe->>PG: authenticate key (hashed lookup)
     Pipe->>Pipe: validate + normalize to canonical schema
-    Pipe->>Redis: preflight — rate limit + budget (V2)
+    Pipe->>Redis: preflight — rate limit + budget
     Pipe->>Route: choose provider + model (+ fallback plan)
     Route-->>Pipe: RoutingDecision
-    loop over fallback plan (V2)
+    loop over fallback plan
         Pipe->>Res: execute under retry + breaker
         Res->>Prov: dispatch (canonical → provider)
         Prov->>Up: HTTP(S) call (stream or unary)
         Up-->>Prov: response / chunks
         Prov-->>Res: canonical response / chunks
     end
-    Pipe->>PG: record usage + cost + decision (V2)
+    Pipe->>PG: record usage + cost + decision
     Pipe-->>Edge: canonical response / SSE chunks
     Edge-->>App: OpenAI-shaped body or `data:` stream + [DONE]
 ```
@@ -201,16 +201,16 @@ flowchart TD
 
 ## 7. Routing engine
 
-`domain/routing` turns a request + context into a `RoutingDecision` (chosen provider/model + ordered fallback plan + the reason). All strategies implement one interface, so the MVP's static mapping and V3's intelligent strategies are interchangeable.
+`domain/routing` turns a request + context into a `RoutingDecision` (chosen provider/model + ordered fallback plan + the reason). All strategies implement one interface, so the static mapping and the smart strategies are interchangeable.
 
-- **MVP:** `StaticStrategy` — explicit `model → provider` map. ✅
-- **V3:** ✅ built — `SmartRouter` composes classify → resolve classes/aliases → capability + policy filter → objective strategy (`cost` / `latency` / `balanced`). A concrete model always bypasses to `StaticStrategy` (byte-for-byte Phase 1, ADR-0006); smart routing applies only to aliases. Latency is read via a `LatencyStats` port (usage-ledger backed). Policies are per key/org (`routing_policy`).
+- `StaticStrategy` — explicit `model → provider` map. ✅
+- ✅ `SmartRouter` composes classify → resolve classes/aliases → capability + policy filter → objective strategy (`cost` / `latency` / `balanced`). A concrete model always bypasses to `StaticStrategy` (ADR-0006); smart routing applies only to aliases. Latency is read via a `LatencyStats` port (usage-ledger backed). Policies are per key/org (`routing_policy`).
 - Inputs available to a strategy: request features (size, requested capabilities, requested model), live signals (per-provider latency percentiles, health, breaker state from Redis), and durable policy (from Postgres). The chosen decision is recorded per request for later analysis.
 
-## 8. Reliability layer (V2) ✅ built
+## 8. Reliability layer ✅ built
 
 Pure policies in `domain/reliability`; their runtime state lives in Redis via an infra adapter.
-Implemented in Phase 2; the fail-safe posture (rate limits + breaker fail **open** on a Redis
+The fail-safe posture (rate limits + breaker fail **open** on a Redis
 outage; budgets are enforced from Postgres and stay strict) is fixed in **ADR-0005**. The
 gateway wires them in pipeline order: preflight (rate limit → budget) → route → execute
 (breaker → retry → fallback) → account (usage), with a per-provider health probe + usage
@@ -282,9 +282,9 @@ erDiagram
     }
 ```
 
-Redis keyspace (ephemeral): `ratelimit:{scope}:{id}` (token bucket), `breaker:{provider}` (state + counters), `health:{provider}`, `cache:{hash}` and embedding index refs (V5). Nothing in Redis is a source of truth; on loss, limits/breakers reset to fail-safe defaults.
+Redis keyspace (ephemeral): `ratelimit:{scope}:{id}` (token bucket), `breaker:{provider}` (state + counters), `health:{provider}`, `cache:{hash}` and embedding index refs. Nothing in Redis is a source of truth; on loss, limits/breakers reset to fail-safe defaults.
 
-## 10. Observability (V4) ✅ built
+## 10. Observability ✅ built
 
 Instrumented **only at the `services/` pipeline boundary** — `domain/` stays pure.
 The tracer and the metrics registry are injected (no global singletons), so tests
@@ -309,7 +309,7 @@ approach and the binding cardinality/redaction contract.
 - **Logs:** structlog JSON in prod; one correlated `request.completed` access log
   per request, keyed by the request-id issued at the edge.
 
-## 10a. Optimization (V5) ✅ built
+## 10a. Optimization ✅ built
 
 Wraps the **execute** stage (§5 step 6) with cache read/write and feeds the
 observability signals back into routing. Policies are pure in `domain/optimize/`
@@ -358,8 +358,8 @@ Recorded as ADRs in `docs/adr/`:
 ## 13. Risks & mitigations
 
 - **Provider API drift** breaking adapters → contract tests per adapter against recorded fixtures; adapters are small and isolated.
-- **OpenAI-compat gaps** (edge cases in streaming, tool calls, error shapes) → compatibility tests using the real OpenAI SDK against Conduit. ✅ (gate in Phase 1 DoD)
-- **Semantic cache correctness** (serving a wrong "similar" answer) → conservative similarity threshold, opt-in per policy, invalidation tests. ⚠️ (V5)
+- **OpenAI-compat gaps** (edge cases in streaming, tool calls, error shapes) → compatibility tests using the real OpenAI SDK against Conduit. ✅ 
+- **Semantic cache correctness** (serving a wrong "similar" answer) → conservative similarity threshold, opt-in per policy, invalidation tests. ✅
 - **Redis outage** degrading limits/breakers → explicit fail-safe defaults and tests for the degraded path.
-- **Cost accounting inaccuracy** → reconcile computed cost against provider-reported usage within a documented tolerance. ✅ (Phase 2 DoD)
-- **Scope creep toward "an AI app"** → the non-goals in `docs/ROADMAP.md` are binding; reject features that only make sense for a chatbot/RAG product.
+- **Cost accounting inaccuracy** → reconcile computed cost against provider-reported usage within a documented tolerance. ✅
+- **Scope creep toward "an AI app"** → reject features that only make sense for a chatbot/RAG product.

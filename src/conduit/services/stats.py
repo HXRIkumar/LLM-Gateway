@@ -1,6 +1,6 @@
 """Latency stats adapter — implements the domain ``LatencyStats`` port.
 
-Reads rolling average latency per ``(provider, model)`` from the Phase 2 usage
+Reads rolling average latency per ``(provider, model)`` from the usage
 ledger (Postgres). The domain routing side stays pure; this is where the DB lives.
 """
 

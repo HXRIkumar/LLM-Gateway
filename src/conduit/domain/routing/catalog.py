@@ -4,7 +4,7 @@ Lists candidate ``(provider, model)`` pairs and filters them by a request's
 capability requirements. The candidate metadata (context window, tools, JSON
 mode, vision, per-token pricing) comes from ``providers/base.ModelInfo``;
 observed latency is *not* stored here — it is read per candidate from the stats
-port (Task 6), keeping this catalog static and pure.
+port, keeping this catalog static and pure.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class Requirements:
-    """Capabilities a request needs (produced by classification, Task 2)."""
+    """Capabilities a request needs (produced by classification)."""
 
     min_context: int = 0
     needs_tools: bool = False

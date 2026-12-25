@@ -5,7 +5,7 @@
 - **Deciders:** Core maintainers
 
 ## Context
-Phase 2 turns Conduit from a demo into infrastructure: rate limiting, budgets,
+This decision covers what makes Conduit safe to depend on: rate limiting, budgets,
 retries, circuit breakers, and automatic fallback. These primitives keep state in
 two places (ADR-0004): **Redis** holds ephemeral fast-path state (rate-limit
 buckets, breaker state, provider health) and **Postgres** holds durable state
@@ -19,7 +19,7 @@ bucket, retry classification + backoff, breaker state machine, fallback walk),
 unit-tested with injected clocks/RNG. Their *shared, atomic* state lives in Redis
 via infra adapters using **Lua scripts** (single round-trip, so concurrent
 requests cannot over-admit or race a transition). The gateway pipeline wires them
-in the order fixed by CLAUDE.md §5:
+in the order fixed by docs/ARCHITECTURE.md §5:
 
 ```
 preflight (rate limit → budget) → route → execute (breaker → retry → fallback) → account (usage)

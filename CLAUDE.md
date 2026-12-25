@@ -279,43 +279,15 @@ raw one-off invocation.
 
 ---
 
-## 10. Current status — START HERE
+## 10. Current status
 
-> Keep this block current. It is how a fresh session knows where the build is.
+- The planned phases are all built and tagged (`v0.1.0` to `v0.5.0`).
+- Still open: a full run of `make up-observability` with every dashboard live. Its configs
+  pass `promtool check config`, the collector's `validate` and `docker compose config`.
+- Next: more provider adapters behind `providers/base.Provider`, and one configuration
+  shared by the Go gateway and the Python control plane.
 
-- **Active phase:** ✅ **Roadmap complete** — MVP→V5 all built, merged, tagged
-  (`v0.1.0`–`v0.5.0`), pushed. Next area of work: **post-V5 hardening** (see
-  "Immediate next action").
-- **State:** ✅ **Phase 5 (Optimization) complete** — every task + exit checklist
-  in `docs/phases/PHASE-05-OPTIMIZATION.md` ticked and the ROADMAP Phase 5 DoD
-  holds. Exact-match response cache (deterministic/single-shaped only, Redis TTL,
-  fail-open, `Cache-Control: no-store` bypass, unary + streaming); in-flight
-  single-flight dedup (app-scoped asyncio, per-worker); semantic near-match cache
-  (`Embedder` + `SemanticIndex` ports, Redis brute-force cosine, off by default,
-  reuses the exact cache + its safety guards); opt-in replay capture (`request_log`,
-  bodies but never credentials) + `POST /v1/admin/replays/{id}` with policy
-  override; pre-flight cost prediction (`POST /v1/estimate` + span attribute,
-  chat contract untouched); error-rate adaptive routing (balanced `ErrorStats`
-  term + `refresh_route_stats` worker, fail-open); `conduit bench` harness. Pure
-  policies in `domain/optimize/`, state via infra adapters. ADR-0008 records the
-  design. `make check` green (220 tests), compat gate intact.
-  - **Caveat (Phase 4 Task 5, still open):** the live `make up-observability`
-    bring-up was not executed in the original sandbox — Docker Desktop file-sharing
-    excluded that checkout path, so bind-mounting `./deploy/*` config volumes failed.
-    Configs were validated with `promtool check config` ✓,
-    collector `validate` ✓, YAML parse, and `docker compose config`; Grafana panel
-    queries verified against the emitted series. To fully verify: enable file
-    sharing for the repo path (or move the repo) and run `make up-observability`.
-- **Immediate next action:** Post-V5 hardening (no roadmap phase pending). Sensible
-  next steps: add more provider adapters (Anthropic, Gemini, Bedrock, vLLM) behind
-  the existing `providers/base.Provider` contract; per-key/org replay + semantic-
-  cache enablement (currently global config); K8s/Helm deploy; load/perf testing;
-  and completing the live observability-profile verification noted in the caveat.
-  Nothing is required — the planned roadmap is done.
-
-When you finish a task, tick its box in the phase file and update this block. When
-you finish a phase, update the "Active phase" line and confirm the previous phase
-meets its Definition of Done in `docs/ROADMAP.md`.
+When you finish a task, tick its box in the phase file and update this block.
 
 ---
 

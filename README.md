@@ -114,7 +114,7 @@ Conduit uses a hexagonal design: a thin FastAPI edge, an orchestration pipeline,
 an OpenAI API key, or a local [Ollama](https://ollama.com) with a model pulled.
 
 ```bash
-git clone <repo> && cd conduit
+git clone https://github.com/HXRIkumar/LLM-Gateway && cd LLM-Gateway
 cp .env.example .env
 ```
 
@@ -235,7 +235,7 @@ Details and per-phase acceptance criteria: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ```
 conduit/
-├── CLAUDE.md                 # operating manual (start here if you're building)
+├── CLAUDE.md                 # working rules for this codebase
 ├── README.md
 ├── pyproject.toml            # uv-managed; Python 3.12+
 ├── Makefile                  # task runner (make check, make up, …)

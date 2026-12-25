@@ -1,7 +1,7 @@
 # Conduit — Roadmap & Delivery Plan
 
 **Owner:** Core maintainers · **Status legend:** ✅ in scope / committed · ⚠️ deferred to a later phase
-**Purpose:** Define what Conduit is, what it is deliberately not, and the exact order in which it gets built. Claude Code follows this document top-to-bottom. A phase does not start until the previous phase meets its **Definition of Done (DoD)**.
+**Purpose:** Define what Conduit is, what it is deliberately not, and the exact order in which it gets built. A phase does not start until the previous phase meets its **Definition of Done (DoD)**.
 
 ---
 
@@ -10,8 +10,6 @@
 Build the most production-ready open-source **AI Gateway** for modern LLM applications — the control plane between applications and every model provider. A developer should never call OpenAI, Anthropic, Gemini, or Ollama directly; every request goes through Conduit, which owns routing, reliability, cost, governance, and observability.
 
 Think **Cloudflare + Kong + Envoy + OpenRouter + Stripe + LangSmith**, for AI traffic.
-
-A Staff Engineer skimming the repo should immediately read *production thinking, architectural maturity, scalability, maintainability, extensibility* — not "another AI project."
 
 ## Non-goals
 

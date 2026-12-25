@@ -274,4 +274,4 @@ To work on it: `make install`, then `make check` runs lint, types and tests. The
 
 ## Licence
 
-I have not chosen a licence yet, so please ask me before you reuse the code.
+MIT. See [LICENSE](LICENSE).

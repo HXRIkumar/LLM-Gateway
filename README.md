@@ -248,7 +248,7 @@ conduit/
 │   ├── CONVENTIONS.md        # coding standards, testing, git
 │   ├── adr/                  # architecture decision records
 │   └── phases/               # concrete task checklists per phase
-└── src/conduit/              # the service (created during the build)
+└── src/conduit/              # the control plane service
 ```
 
 ## Development

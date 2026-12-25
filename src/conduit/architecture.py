@@ -1,4 +1,4 @@
-"""Interview-friendly description of Conduit's request lifecycle."""
+"""A short, readable description of Conduit's request lifecycle."""
 
 from __future__ import annotations
 

@@ -1,41 +1,49 @@
 <div align="center">
 
-# CONDUIT
+# Conduit
 
-**One OpenAI-compatible API in front of every model server.**<br>
-It adds 2 ms, never overspends a budget, and can stop without failing a request.
+**One door to every AI model your apps use. When the budget is spent, the spending stops.**
 
-[![Gateway](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml/badge.svg)](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml)
-![Go](https://img.shields.io/badge/request_path-Go-00ADD8?logo=go&logoColor=white)
-![Python](https://img.shields.io/badge/control_plane-Python-3776AB?logo=python&logoColor=white)
+<!-- TOP PICTURE: to change the look, replace docs/images/hero.gif and keep the name. The first frame must work as a still. -->
+<img src="docs/images/hero.gif" width="620" alt="50 requests arrive at the same moment and the budget covers only a few. 9 are answered and 41 are refused at no cost. The budget holds: $0.009 of $0.010 spent.">
 
-[Measured](#measured) · [The gateway in Go](#the-gateway-in-go) · [The control plane in Python](#the-control-plane-in-python) · [Decisions](docs/adr)
+<sub>From a test in this repo. The AI model is a stand-in, so the prices are made up and the counting is real.</sub>
 
 </div>
 
-## Measured
+A bug makes your app ask an AI model the same thing thousands of times in one night. A normal check only looks at what
+was already spent, so it lets them all through, and you find out from the bill. **Conduit sets the money aside before
+each request goes out.** When the budget is gone, it says no.
 
-What the gateway **adds** to the time to the first token. A fake model server streams at a fixed pace;
-the load goes to it directly and through each gateway, in turns ([method and caveats](docs/adr/0009-go-data-plane.md#was-it-worth-it)).
+- **The budget holds.** Over 41,247 requests, what it charged matched what was used, to the last digit: $4.95.
+- **A server can go away and nobody notices.** I took one gateway and one model server away under load. 0 of 8,142 requests failed.
+- **You don't feel it's there.** With 64 people using it at once, it usually adds less than 2 thousandths of a second.
 
-| Users at once | Go, p50 | Go, p95 | Python, p50 | Python, p95 |
-| ---: | ---: | ---: | ---: | ---: |
-| 8 | **0.6 ms** | **1.2 ms** | 22.6 ms | 48.5 ms |
-| 64 | **1.7 ms** | **6.0 ms** | 76.7 ms | 188.8 ms |
+<div align="center">
 
-On Kubernetes, with two gateways and 64 users ([Switchboard's cluster](https://github.com/HXRIkumar/switchboard/tree/main/deploy/k8s)):
+**[▶ Watch the demo](#watch-the-demo)** &nbsp; · &nbsp; **[Try it](#try-it)**
 
-| | |
-| --- | --- |
-| Requests that failed while a gateway and a model server were deleted | 0 of 8,142 (7 of 9,454 before the [fix](https://github.com/HXRIkumar/LLM-Gateway/pull/8)) |
-| Metered cost against charged budget, 41,247 requests | $4.9501691 and $4.9501691 |
+</div>
 
-Everything ran on one laptop. The model servers were stand-ins, so this is about the gateway, not a model.
+## Watch the demo
 
-## The gateway in Go
+<!-- DEMO VIDEO: put the new video here when it is ready, and point the "Watch the demo" link at it. -->
 
-[`gateway/`](gateway) serves `/v1/chat/completions` and `/v1/models`. An OpenAI client works with it
-unchanged.
+Conduit works behind other products. You can see it at work in [Switchboard](https://github.com/HXRIkumar/switchboard#readme),
+my AI customer support, where the agent reaches its models through it.
+
+---
+
+# For engineers
+
+[![Gateway](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml/badge.svg?branch=main)](https://github.com/HXRIkumar/LLM-Gateway/actions/workflows/gateway.yml)
+
+[How it works](#how-it-works) · [Try it](#try-it) · [Full results](#full-results) · [The Python side](#the-python-side) · [Limits](#limits) · [Decisions](docs/adr)
+
+## How it works
+
+Your app talks to Conduit as if it were OpenAI. The part that carries requests is in Go: [`gateway/`](gateway)
+serves `/v1/chat/completions` and `/v1/models`, and an OpenAI client works with it unchanged.
 
 ```mermaid
 flowchart LR
@@ -58,29 +66,67 @@ flowchart LR
 - **It can stop.** It asks clients to connect elsewhere, finishes what it is streaming, then leaves.
 - **Chat in, Responses API out**, for models that only reason and use tools together there.
 
+## Try it
+
+**See the budget hold.** You need Go. No key, no database:
+
 ```bash
-cd gateway
-cp conduit.example.yaml conduit.yaml      # upstreams, models, tenants
-OPENAI_API_KEY=... go run . -config conduit.yaml
-go test -race ./...
-go run ./bench -serve :9000               # the fake model server, to measure on your own machine
+git clone https://github.com/HXRIkumar/LLM-Gateway && cd LLM-Gateway/gateway
+go test -race -v -run 'Overspend|ShareOneBudget' .
 ```
 
-**Limits.** Circuit breakers are per gateway. A gateway that is killed without warning can lose events it
-had not sent to Kafka yet; the same numbers are in its log. The check finds broken answers, not unwise ones.
+**Send a request through it,** still without a real key. From the same folder, start a stand-in model server and the gateway:
 
-## The control plane in Python
+```bash
+sed "s/0\{64\}/$(printf %s my-key | shasum -a 256 | cut -d' ' -f1)/" conduit.example.yaml > conduit.yaml
+go run ./bench -serve :8000 &
+go run . -config conduit.yaml &
+```
 
-The Python service came first and still does what the Go one does not: minting keys, storing policies,
-usage history, caching and dashboards. The two do not share a configuration yet.
+Wait a few seconds until both are running, then ask:
 
-### Why
+```bash
+curl -N localhost:8080/v1/chat/completions -H "Authorization: Bearer my-key" \
+  -d '{"model":"support","stream":true,"messages":[{"role":"user","content":"Hello"}]}'
+```
 
-Applications should solve business problems, not babysit AI infrastructure. Today every app wires up provider SDKs, retries, fallbacks, rate limits, budgets, logging, and tracing by hand — and re-does it for the next provider.
+**Use real models.** Put your servers and models in `conduit.yaml`, set `OPENAI_API_KEY`, and point your OpenAI client's
+`base_url` at `http://localhost:8080/v1`.
 
-Conduit is the control plane that owns all of it. Point your existing OpenAI client at Conduit and it decides, per request: which provider, which model, whether to retry, fall back, cache, or reject; whether the budget and rate limits allow it; and how the request is logged and traced. Your code changes the `base_url` and nothing else.
+**Check it.** `go test -race ./...` runs every test.
 
-### What it does
+## Full results
+
+What the gateway **adds** to the time to the first token. A fake model server streams at a fixed pace;
+the load goes to it directly and through each gateway, in turns ([method and caveats](docs/adr/0009-go-data-plane.md#was-it-worth-it)).
+
+| Users at once | Go, p50 | Go, p95 | Python, p50 | Python, p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | **0.6 ms** | **1.2 ms** | 22.6 ms | 48.5 ms |
+| 64 | **1.7 ms** | **6.0 ms** | 76.7 ms | 188.8 ms |
+
+On Kubernetes, with two gateways and 64 users ([Switchboard's cluster](https://github.com/HXRIkumar/switchboard/tree/main/deploy/k8s)):
+
+| | |
+| --- | --- |
+| Requests that failed while a gateway and a model server were deleted | 0 of 8,142 (7 of 9,454 before the [fix](https://github.com/HXRIkumar/LLM-Gateway/pull/8)) |
+| Metered cost against charged budget, 41,247 requests | $4.9501691 and $4.9501691 |
+
+Everything ran on one laptop. The model servers were stand-ins, so this is about the gateway, not a model.
+
+The full table of restarts, with the runs that went wrong, is in
+[Switchboard's cluster notes](https://github.com/HXRIkumar/switchboard/blob/main/deploy/k8s/README.md#pods-deleted-under-load-64-users).
+Killing three model servers with no warning in the middle of their answers did lose the 24 answers they were writing.
+
+## The Python side
+
+The Python service came first and still does what the Go one does not: minting keys, storing policies, usage history,
+caching and dashboards. The two do not share a configuration yet. Its design is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+<details>
+<summary><b>What it does</b></summary>
+<br>
 
 - **Drop-in OpenAI compatibility** — a stock OpenAI SDK works unmodified; just change `base_url`.
 - **Multi-provider** — OpenAI and Ollama today; a clean adapter contract for Anthropic, Gemini, Bedrock, vLLM, and anything next.
@@ -90,25 +136,11 @@ Conduit is the control plane that owns all of it. Point your existing OpenAI cli
 - **Observable** — OpenTelemetry traces, Prometheus metrics, Grafana dashboards for cost, latency, tokens, and errors.
 - **Optimized** — exact + semantic response caching, in-flight dedup, opt-in replay, pre-flight cost estimation (`POST /v1/estimate`), error-rate adaptive routing, and a `conduit bench` harness.
 
-### Architecture at a glance
+</details>
 
-```mermaid
-flowchart LR
-    classDef actionNode fill:#0E7C66,stroke:#0A5C4C,stroke-width:2px,color:#FFFFFF;
-    classDef dataNode fill:#6C3483,stroke:#4A235A,stroke-width:2px,color:#FFFFFF;
-    classDef termNode fill:#2C3E50,stroke:#1B2631,stroke-width:2px,color:#FFFFFF;
-    classDef extNode fill:#566573,stroke:#2C3E50,stroke-width:2px,color:#FFFFFF;
-
-    App["Your app (OpenAI SDK)"]:::termNode --> C["Conduit gateway"]:::actionNode
-    C --> S[("Postgres + Redis")]:::dataNode
-    C --> P1["OpenAI"]:::extNode
-    C --> P2["Ollama"]:::extNode
-    C --> P3["… more providers"]:::extNode
-```
-
-Conduit uses a hexagonal design: a thin FastAPI edge, an orchestration pipeline, a pure domain core (schemas, routing, reliability), and adapters for providers and infrastructure. Full design in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
-### Quickstart
+<details>
+<summary><b>Run it with Docker</b></summary>
+<br>
 
 **Prerequisites:** Docker (with Compose) — and at least one upstream to route to:
 an OpenAI API key, or a local [Ollama](https://ollama.com) with a model pulled.
@@ -169,7 +201,11 @@ curl -s http://localhost:8080/v1/chat/completions \
 `make dev` runs the API against your own Postgres/Redis, and `make key` mints a
 key from the host.
 
-### Observability
+</details>
+
+<details>
+<summary><b>Metrics, traces and dashboards</b></summary>
+<br>
 
 Conduit ships with the full observability stack behind a compose profile:
 
@@ -191,7 +227,11 @@ By design, secrets, API keys, and prompt/response bodies never appear in logs,
 spans, or metric labels, and metric label cardinality stays bounded — see
 [ADR-0007](docs/adr/0007-observability.md).
 
-### Optimization
+</details>
+
+<details>
+<summary><b>Caching and cost</b></summary>
+<br>
 
 Conduit cuts cost and latency without any client change (all opt-in or transparent):
 
@@ -219,52 +259,19 @@ openai     gpt-4o-mini               10   0.0%      2.6      2.6      2.6  1271.
 See [ADR-0008](docs/adr/0008-optimization.md) for the caching, dedup, semantic,
 replay-privacy, and adaptive-routing design.
 
-## Feature roadmap
+</details>
 
-| Phase | Theme | Highlights |
-|---|---|---|
-| **1 — MVP** | A real product | OpenAI-compatible API, OpenAI + Ollama, auth, streaming, Docker |
-| **2 — Reliability** | Production infra | Redis, rate limits, budgets, usage, retries, circuit breakers, fallback, workers |
-| **3 — Routing** | Smart selection | Cost / latency / capability-aware routing, declarative policies, classification |
-| **4 — Observability** | See everything | OpenTelemetry, Prometheus, Grafana, traces, cost & latency dashboards |
-| **5 — Optimization** | Do more with less | Semantic caching, dedup, replay, cost prediction, adaptive routing, benchmarking |
+To work on it: `make install`, then `make check` runs lint, types and tests. The house rules are in
+[docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 
-Details and per-phase acceptance criteria: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+## Limits
 
-## Project layout
+- Everything was measured on one laptop with stand-in model servers. The numbers are about the gateway, not a model.
+- Each gateway finds out about a failing server on its own, after a few requests.
+- A gateway killed without warning can lose events it had not sent to Kafka yet. The same numbers are in its log.
+- The check on a small model's answer finds broken answers, not unwise ones.
+- An answer that has started can't move to another server. Half of it has already been read.
 
-```
-conduit/
-├── CLAUDE.md                 # working rules for this codebase
-├── README.md
-├── pyproject.toml            # uv-managed; Python 3.12+
-├── Makefile                  # task runner (make check, make up, …)
-├── Dockerfile                # multi-stage image
-├── docker-compose.yml        # api + postgres + redis (+ observability profile)
-├── .env.example
-├── docs/
-│   ├── ROADMAP.md            # mission, non-goals, phased plan
-│   ├── ARCHITECTURE.md       # system design + C4/Mermaid diagrams
-│   ├── CONVENTIONS.md        # coding standards, testing, git
-│   ├── adr/                  # architecture decision records
-│   └── phases/               # concrete task checklists per phase
-└── src/conduit/              # the control plane service
-```
+## Licence
 
-## Development
-
-```bash
-make install     # uv sync + pre-commit hooks
-make dev         # run the API with autoreload
-make check       # lint + types + tests (run before every commit)
-```
-
-Standards, testing strategy, and workflow: [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md).
-
-## Contributing
-
-Conduit aims to be adopted by engineering teams, so quality is the bar: production-worthy features, clean abstractions with recorded reasons, and tests for everything. Read [`CLAUDE.md`](CLAUDE.md), [`docs/ROADMAP.md`](docs/ROADMAP.md), and the relevant ADRs before opening a PR. Adding a provider should be a small, well-tested change against the adapter contract.
-
-## License
-
-TBD (an OSI-approved license — e.g. Apache-2.0 — recommended before public release).
+I have not chosen a licence yet, so please ask me before you reuse the code.
